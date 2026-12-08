@@ -739,7 +739,7 @@
     "date": "2026-12-08",
     "order": 12,
     "type": "competition",
-    "status": "standby",
+    "status": "live",
     "completed": false,
     "men": [],
     "women": []
