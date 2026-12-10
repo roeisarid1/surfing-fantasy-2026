@@ -741,7 +741,13 @@
     "type": "competition",
     "status": "standby",
     "completed": false,
-    "men": [],
+    "men": [
+      { "rank": 25, "name": "Rio Waida", "country": "INA" },
+      { "rank": 33, "name": "Eli Hanneman", "country": "HAW" },
+      { "rank": 33, "name": "Joel Vaughan", "country": "AUS" },
+      { "rank": 33, "name": "Luke Thompson", "country": "RSA" },
+      { "rank": 33, "name": "Matthew McGillivray", "country": "RSA" }
+    ],
     "women": []
   },
   {
@@ -764,8 +770,8 @@
     "status": "upcoming",
     "completed": false,
     "men": [
-      { "rank": 1, "name": "Yago Dora", "country": "BRA" },
-      { "rank": 2, "name": "Gabriel Medina", "country": "BRA" },
+      { "rank": 1, "name": "Gabriel Medina", "country": "BRA" },
+      { "rank": 2, "name": "Yago Dora", "country": "BRA" },
       { "rank": 3, "name": "Italo Ferreira", "country": "BRA" },
       { "rank": 4, "name": "Griffin Colapinto", "country": "USA" },
       { "rank": 5, "name": "Miguel Pupo", "country": "BRA" },
@@ -784,9 +790,9 @@
       { "rank": 18, "name": "Morgan Cibilic", "country": "AUS" },
       { "rank": 19, "name": "Filipe Toledo", "country": "BRA" },
       { "rank": 20, "name": "Callum Robson", "country": "AUS" },
-      { "rank": 21, "name": "Joao Chianca", "country": "BRA" },
-      { "rank": 22, "name": "Jake Marshall", "country": "USA" },
-      { "rank": 23, "name": "Barron Mamiya", "country": "HAW" },
+      { "rank": 21, "name": "Barron Mamiya", "country": "HAW" },
+      { "rank": 22, "name": "Joao Chianca", "country": "BRA" },
+      { "rank": 23, "name": "Jake Marshall", "country": "USA" },
       { "rank": 24, "name": "Alan Cleland", "country": "MEX" },
       { "rank": 25, "name": "Crosby Colapinto", "country": "USA" },
       { "rank": 26, "name": "Mateus Herdy", "country": "BRA" },
