@@ -15,13 +15,13 @@
   { "rank": 14, "name": "Seth Moniz", "country": "HAW", "points": 30050 },
   { "rank": 15, "name": "Connor O'Leary", "country": "JPN", "points": 29425 },
   { "rank": 16, "name": "Cole Houshmand", "country": "USA", "points": 29070 },
-  { "rank": 17, "name": "Marco Mignot", "country": "FRA", "points": 26270 },
+  { "rank": 17, "name": "Marco Mignot", "country": "FRA", "points": 28010 },
   { "rank": 18, "name": "Morgan Cibilic", "country": "AUS", "points": 26110 },
   { "rank": 19, "name": "Filipe Toledo", "country": "BRA", "points": 25895 },
   { "rank": 20, "name": "Callum Robson", "country": "AUS", "points": 25375 },
   { "rank": 21, "name": "Barron Mamiya", "country": "HAW", "points": 21945 },
-  { "rank": 22, "name": "Joao Chianca", "country": "BRA", "points": 21545 },
-  { "rank": 23, "name": "Jake Marshall", "country": "USA", "points": 20205 },
+  { "rank": 22, "name": "Jake Marshall", "country": "USA", "points": 21945 },
+  { "rank": 23, "name": "Joao Chianca", "country": "BRA", "points": 21545 },
   { "rank": 24, "name": "Alan Cleland", "country": "MEX", "points": 18810 },
   { "rank": 25, "name": "Crosby Colapinto", "country": "USA", "points": 17885 },
   { "rank": 26, "name": "Mateus Herdy", "country": "BRA", "points": 16990 },
@@ -32,6 +32,6 @@
   { "rank": 31, "name": "Eli Hanneman", "country": "HAW", "points": 11070 },
   { "rank": 32, "name": "Luke Thompson", "country": "RSA", "points": 10070 },
   { "rank": 33, "name": "Jordy Smith", "country": "RSA", "points": 8820 },
-  { "rank": 34, "name": "Matthew McGillivray", "country": "RSA", "points": 6570 },
-  { "rank": 35, "name": "Oscar Berry", "country": "AUS", "points": 6000 }
+  { "rank": 34, "name": "Oscar Berry", "country": "AUS", "points": 7740 },
+  { "rank": 35, "name": "Matthew McGillivray", "country": "RSA", "points": 6570 }
 ]
