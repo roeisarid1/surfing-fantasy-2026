@@ -810,7 +810,7 @@
     "date": "2026-11-25",
     "order": 12,
     "type": "competition",
-    "status": "upcoming",
+    "status": "canceled",
     "completed": false,
     "men": [],
     "women": []
@@ -821,8 +821,8 @@
     "date": "2026-12-21",
     "order": 14,
     "type": "season",
-    "status": "upcoming",
-    "completed": false,
+    "status": "over",
+    "completed": true,
     "men": [
       { "rank": 1, "name": "Gabriel Medina", "country": "BRA" },
       { "rank": 2, "name": "Leonardo Fioravanti", "country": "ITA" },

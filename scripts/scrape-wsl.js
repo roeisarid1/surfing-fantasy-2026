@@ -166,6 +166,14 @@ function buildSeason(schedule, men, women, existing) {
   const producedIds = new Set([...events.map((e) => e.id), SEASON_BONUS_ID]);
   for (const old of existing) {
     if (producedIds.has(old.id)) continue;
+    const hasResults = (old.men || []).length > 0 || (old.women || []).length > 0;
+    if (!old.completed && !hasResults) {
+      // Dropped from the calendar before it ran (e.g. Surf Abu Dhabi 2026):
+      // WSL called it off. Left "upcoming", it would block the season bonus.
+      warn(`event "${old.id}" is no longer on WSL's calendar and never ran — marked canceled`);
+      events.push({ ...old, status: 'canceled', completed: false });
+      continue;
+    }
     warn(`event "${old.id}" is no longer on WSL's calendar — kept as-is`);
     events.push({ status: 'unknown', ...old });
   }
