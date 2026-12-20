@@ -739,10 +739,13 @@
     "date": "2026-12-08",
     "order": 12,
     "type": "competition",
-    "status": "live",
-    "completed": false,
+    "status": "over",
+    "completed": true,
     "men": [
+      { "rank": 1, "name": "Leonardo Fioravanti", "country": "ITA" },
+      { "rank": 2, "name": "Griffin Colapinto", "country": "USA" },
       { "rank": 3, "name": "Gabriel Medina", "country": "BRA" },
+      { "rank": 3, "name": "Marco Mignot", "country": "FRA" },
       { "rank": 5, "name": "Ethan Ewing", "country": "AUS" },
       { "rank": 5, "name": "Italo Ferreira", "country": "BRA" },
       { "rank": 5, "name": "Jack Robinson", "country": "AUS" },
@@ -768,12 +771,16 @@
       { "rank": 25, "name": "Morgan Cibilic", "country": "AUS" },
       { "rank": 25, "name": "Ramzi Boukhiam", "country": "MAR" },
       { "rank": 25, "name": "Rio Waida", "country": "INA" },
+      { "rank": 33, "name": "Alan Cleland", "country": "MEX" },
       { "rank": 33, "name": "Eli Hanneman", "country": "HAW" },
       { "rank": 33, "name": "Joel Vaughan", "country": "AUS" },
+      { "rank": 33, "name": "Jordy Smith", "country": "RSA" },
       { "rank": 33, "name": "Luke Thompson", "country": "RSA" },
       { "rank": 33, "name": "Matthew McGillivray", "country": "RSA" }
     ],
     "women": [
+      { "rank": 1, "name": "Molly Picklum", "country": "AUS" },
+      { "rank": 2, "name": "Carissa Moore", "country": "HAW" },
       { "rank": 3, "name": "Luana Silva", "country": "BRA" },
       { "rank": 3, "name": "Tyler Wright", "country": "AUS" },
       { "rank": 5, "name": "Caitlin Simmers", "country": "USA" },
@@ -792,7 +799,9 @@
       { "rank": 17, "name": "Bettylou Sakura Johnson", "country": "HAW" },
       { "rank": 17, "name": "Francisca Veselko", "country": "POR" },
       { "rank": 17, "name": "Sally Fitzgibbons", "country": "AUS" },
-      { "rank": 17, "name": "Stephanie Gilmore", "country": "AUS" }
+      { "rank": 17, "name": "Stephanie Gilmore", "country": "AUS" },
+      { "rank": 17, "name": "Tya Zebrowski", "country": "FRA" },
+      { "rank": 17, "name": "Vahine Fierro", "country": "FRA" }
     ]
   },
   {
@@ -816,9 +825,9 @@
     "completed": false,
     "men": [
       { "rank": 1, "name": "Gabriel Medina", "country": "BRA" },
-      { "rank": 2, "name": "Yago Dora", "country": "BRA" },
+      { "rank": 2, "name": "Leonardo Fioravanti", "country": "ITA" },
       { "rank": 3, "name": "Griffin Colapinto", "country": "USA" },
-      { "rank": 4, "name": "Leonardo Fioravanti", "country": "ITA" },
+      { "rank": 4, "name": "Yago Dora", "country": "BRA" },
       { "rank": 5, "name": "Italo Ferreira", "country": "BRA" },
       { "rank": 6, "name": "Miguel Pupo", "country": "BRA" },
       { "rank": 7, "name": "Ethan Ewing", "country": "AUS" },
@@ -852,8 +861,8 @@
       { "rank": 35, "name": "Matthew McGillivray", "country": "RSA" }
     ],
     "women": [
-      { "rank": 1, "name": "Carissa Moore", "country": "HAW" },
-      { "rank": 2, "name": "Molly Picklum", "country": "AUS" },
+      { "rank": 1, "name": "Molly Picklum", "country": "AUS" },
+      { "rank": 2, "name": "Carissa Moore", "country": "HAW" },
       { "rank": 3, "name": "Caitlin Simmers", "country": "USA" },
       { "rank": 4, "name": "Luana Silva", "country": "BRA" },
       { "rank": 5, "name": "Gabriela Bryan", "country": "HAW" },
