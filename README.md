@@ -26,70 +26,78 @@ Go to **Participants** → enter a name → click Add. Each person then clicks t
 - You have **1 hour** to edit after saving. After that, picks are locked.
 
 ### Scoring
-Scores update automatically whenever WSL rankings change.
-
-**Men's Top 5:**
-| Situation | Points |
-|---|---|
-| Predicted 1st AND actual 1st (World Champion) | 7 pts |
-| Exact position match (2nd–5th) | 5 pts |
-| Off by 1 position | 3 pts |
-| Off by 2 positions | 2 pts |
-| Off by 3+ but still in top 5 | 1 pt |
-| Outside top 5 | 0 pts |
-
-**Women's Top 3:**
-| Situation | Points |
-|---|---|
-| Predicted 1st AND actual 1st (World Champion) | 4 pts |
-| Exact position match (2nd–3rd) | 3 pts |
-| Off by 1 or still in top 3 | 1 pt |
-| Outside top 3 | 0 pts |
-
-Maximum possible score: **37 points**
+Your **5 men's + 3 women's picks** are scored against **every CT event**, then once more
+against the **final WSL world rankings** (the Season Bonus). Points accumulate all season.
+The exact tables live in [`js/scoring.js`](js/scoring.js) and on the app's **Rules** page.
 
 ---
 
 ## Rules
 
-### The Goal
-Each participant predicts the **WSL Championship Tour final standings** before the season locks. The closer your predictions are to the actual end-of-season results, the more points you score.
+### What you predict
+- **Men:** top 5 surfers, in order (1st–5th)
+- **Women:** top 3 surfers, in order (1st–3rd)
 
-### What You Predict
-- **Men:** Final top 5 surfers, in exact order (1st through 5th)
-- **Women:** Final top 3 surfers, in exact order (1st through 3rd)
+The same picks are used all season.
 
-### How Points Are Calculated
+### Per-event points
+Points depend on **which slot** you used (higher slots are worth more) and **how close**
+the surfer finished to it.
 
-**Men's Top 5 — per surfer predicted:**
-| Your prediction vs. actual result | Points |
-|---|---|
-| Predicted World Champion (1st) AND they won | 7 pts |
-| Exact position match (2nd–5th) | 5 pts |
-| Off by 1 position | 3 pts |
-| Off by 2 positions | 2 pts |
-| Off by 3+ positions but still in top 5 | 1 pt |
-| Surfer finished outside top 5 | 0 pts |
+**Men**
 
-**Women's Top 3 — per surfer predicted:**
-| Your prediction vs. actual result | Points |
-|---|---|
-| Predicted World Champion (1st) AND they won | 4 pts |
-| Exact position match (2nd–3rd) | 3 pts |
-| Off by 1 position or still in top 3 | 1 pt |
-| Surfer finished outside top 3 | 0 pts |
+| Predicted | Exact | Off by 1 | Off by 2 | Off by 3+ |
+|---|---|---|---|---|
+| 1st | 10 | 7 | 5 | 3 |
+| 2nd | 8 | 5 | 3 | 2 |
+| 3rd & 4th | 7 | 4 | 2 | 1 |
+| 5th | 5 | 2 | 1 | 1 |
 
-**Maximum possible score: 37 points**
-(35 from men + 12 from women — only achievable with a perfect prediction)
+**Women**
 
-### Deadlines & Locking
-- Picks can be submitted or changed at any time **before the season starts**
-- Once submitted, you have a **1-hour grace period** to make changes
-- After that, picks are **locked for the season**
+| Predicted | Exact | Off by 1 | Off by 2 |
+|---|---|---|---|
+| 1st | 8 | 5 | 3 |
+| 2nd | 6 | 3 | 2 |
+| 3rd | 5 | 2 | 1 |
 
-### Leaderboard
-- The leaderboard is hidden until the season begins (first real points appear in WSL standings)
-- Scores update automatically after each WSL event as rankings change
+A surfer who finishes outside the scoring places (men 9th+, women 5th+) scores 0.
+
+**WSL tiers.** WSL results share placings (`1, 2, 3, 3, 5, 5, 5, 5, 9…`). Before measuring
+distance, both the predicted slot and the actual finish are mapped to their tier:
+1 → 1, 2 → 2, 3–4 → 3, 5–8 → 5 (men only). So a 4th-place pick scores like a 3rd-place
+pick, and a surfer who finishes #6 is an exact hit for a 5th-place pick.
+
+### Season Bonus (final world rankings)
+After the last event, the final WSL rankings are scored once more as a "mega event" —
+same idea, bigger numbers, and **no tiers** (rankings are unique):
+
+| Men predicted | Exact | Off 1 | Off 2 | Off 3+ |
+|---|---|---|---|---|
+| 1st | 40 | 28 | 20 | 8 |
+| 2nd | 32 | 20 | 12 | 4 |
+| 3rd | 28 | 16 | 8 | 4 |
+| 4th | 24 | 12 | 4 | 0 |
+| 5th | 20 | 8 | 4 | 0 |
+
+| Women predicted | Exact | Off 1 | Off 2 |
+|---|---|---|---|
+| 1st | 32 | 20 | 12 |
+| 2nd | 24 | 12 | 4 |
+| 3rd | 20 | 8 | 0 |
+
+The bonus is scored automatically as soon as every event on WSL's calendar is completed
+(or canceled — an event that disappears from the calendar before it runs is marked canceled).
+
+### Deadlines & locking
+- Once saved, picks can be edited for **1 hour**, then they lock for the season.
+
+### What the app shows
+- **Dashboard** — live top 5 during the season; once the bonus is scored, the champion,
+  podium and season-in-numbers.
+- **Leaderboard** — cumulative totals with rank movement, a *season race* chart and a
+  points-by-event table. Tap a participant for their event-by-event breakdown.
+- **Events** — every event with its top finishers and each participant's score.
 
 ---
 
@@ -197,10 +205,22 @@ Country codes: `USA`, `AUS`, `BRA`, `RSA`, `JPN`, `ITA`, `FRA`, `PRT`, `CRI`, `M
 
 ---
 
+## Tests
+
+```bash
+node --test tests/
+```
+
+Covers the scoring rules (tiers, the bonus, ties, the season race / summary) and the
+scraper's season assembly (when the bonus completes, canceled events, results kept when
+an event leaves the calendar). Run them before pushing a change to scoring or the scraper.
+
+---
+
 ## File Structure
 
 ```
-SurfingFantasy/
+surfing-fantasy-2026/
 ├── index.html              # App shell + nav
 ├── styles.css              # Surf theme styles
 ├── .github/workflows/
@@ -210,17 +230,21 @@ SurfingFantasy/
 │   └── lib/wsl.js          # worldsurfleague.com fetching + parsing
 ├── js/
 │   ├── firebase.js         # Firebase init + Firestore exports
-│   ├── scoring.js          # Pure scoring functions
+│   ├── scoring.js          # Pure scoring + season race / summary
+│   ├── chart.js            # Season race chart (plain SVG)
+│   ├── events.js           # Season events (JSON + Firestore overrides)
 │   ├── participants.js     # Firestore participant CRUD
 │   ├── rankings.js         # Data provider (Firestore overrides → JSON fallback)
 │   ├── router.js           # Hash-based router
 │   ├── ui.js               # DOM helpers, toast, tables
 │   └── app.js              # Views + bootstrap
+├── tests/                  # node --test suites
 ├── data/
 │   ├── surfers-men.json    # 2026 CT men roster
 │   ├── surfers-women.json  # 2026 CT women roster
-│   ├── current-rankings-men.json     # Fallback standings
-│   └── current-rankings-women.json   # Fallback standings
+│   ├── current-rankings-men.json     # WSL standings (scraped)
+│   ├── current-rankings-women.json   # WSL standings (scraped)
+│   └── season-2026.json              # Calendar + per-event results (scraped)
 └── README.md
 ```
 

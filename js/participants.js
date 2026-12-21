@@ -1,59 +1,54 @@
 /* ============================================================
-   participants.js — Firestore CRUD for participants & predictions
+   participants.js — Participants & predictions.
+   Reads come from data.js (fast REST + cache); writes load the
+   Firebase SDK on demand, so pages that only show data never pay for it.
    Collections: "participants", "predictions"
    ============================================================ */
-import { db, collection, doc, getDoc, getDocs, setDoc, deleteDoc } from './firebase.js';
+import { Data } from './data.js';
+
+const fb = () => import('./firebase.js');
 
 export const Participants = {
 
   LOCK_MS: 60 * 60 * 1000,
 
-  /* ---- Participants ---- */
-
-  async getAll() {
-    const snap = await getDocs(collection(db, 'participants'));
-    return snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-  },
-
-  async getById(id) {
-    const snap = await getDoc(doc(db, 'participants', id));
-    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
-  },
-
   async add(name) {
     const trimmed = name.trim();
     if (!trimmed) return null;
+    const { db, doc, setDoc } = await fb();
     const id = Date.now().toString();
     const p = { id, name: trimmed, createdAt: new Date().toISOString() };
     await setDoc(doc(db, 'participants', id), p);
+    Data.invalidate();
     return p;
   },
 
   async update(id, name) {
     const trimmed = name.trim();
     if (!trimmed) return;
+    const { db, doc, setDoc } = await fb();
     await setDoc(doc(db, 'participants', id), { name: trimmed }, { merge: true });
+    Data.invalidate();
   },
 
   async delete(id) {
+    const { db, doc, deleteDoc } = await fb();
     await deleteDoc(doc(db, 'participants', id));
     await deleteDoc(doc(db, 'predictions', id));
+    Data.invalidate();
   },
 
-  /* ---- Predictions ---- */
-
-  async getPredictions(id) {
-    const snap = await getDoc(doc(db, 'predictions', id));
-    return snap.exists() ? snap.data() : null;
-  },
-
-  // First save sets submittedAt; subsequent saves within lock window preserve it
+  // First save sets submittedAt; later saves inside the lock window keep it.
+  // Reads the stored doc straight from Firestore so the lock can't be reset
+  // from a stale cache.
   async savePredictions(id, men, women) {
-    const existing = await this.getPredictions(id);
+    const { db, doc, getDoc, setDoc } = await fb();
+    const snap = await getDoc(doc(db, 'predictions', id));
+    const existing = snap.exists() ? snap.data() : null;
+    if (existing && this.isLocked(existing.submittedAt)) throw new Error('Picks are locked');
     const submittedAt = existing ? existing.submittedAt : new Date().toISOString();
     await setDoc(doc(db, 'predictions', id), { submittedAt, men, women });
+    Data.invalidate();
     return { submittedAt, men, women };
   },
 

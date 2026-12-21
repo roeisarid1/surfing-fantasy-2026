@@ -268,7 +268,11 @@ async function main() {
   if (warnings.length) console.log(`\n${warnings.length} warning(s).`);
 }
 
-main().catch((err) => {
-  console.error(`FAILED — ${err.message}`);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`FAILED — ${err.message}`);
+    process.exit(1);
+  });
+}
+
+module.exports = { buildSeason, SEASON_BONUS_ID };

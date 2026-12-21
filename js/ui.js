@@ -12,7 +12,11 @@ export const UI = {
     this._toastTimer = setTimeout(() => el.classList.remove('show'), duration);
   },
 
-  confirm(title, message, onConfirm) {
+  // opts.confirmLabel — button text (default "Delete")
+  // opts.typeToConfirm — a word the user must type before the button unlocks
+  confirm(title, message, onConfirm, opts = {}) {
+    const label = opts.confirmLabel || 'Delete';
+    const word  = opts.typeToConfirm || '';
     const existing = document.getElementById('appModal');
     if (existing) existing.remove();
     const overlay = document.createElement('div');
@@ -22,15 +26,28 @@ export const UI = {
       <div class="modal">
         <h3>${this.esc(title)}</h3>
         <p>${this.esc(message)}</p>
+        ${word ? `<div class="form-group"><label for="modalWord">Type ${this.esc(word)} to confirm</label><input type="text" id="modalWord" autocomplete="off" /></div>` : ''}
         <div class="modal-actions">
           <button class="btn btn-secondary" id="modalCancel">Cancel</button>
-          <button class="btn btn-danger" id="modalConfirm">Delete</button>
+          <button class="btn btn-danger" id="modalConfirm" ${word ? 'disabled' : ''}>${this.esc(label)}</button>
         </div>
       </div>`;
     document.body.appendChild(overlay);
-    overlay.querySelector('#modalCancel').addEventListener('click', () => overlay.remove());
-    overlay.querySelector('#modalConfirm').addEventListener('click', () => { overlay.remove(); onConfirm(); });
-    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    if (word) {
+      const input = overlay.querySelector('#modalWord');
+      input.addEventListener('input', () => {
+        overlay.querySelector('#modalConfirm').disabled = input.value.trim() !== word;
+      });
+      input.focus();
+    } else {
+      overlay.querySelector('#modalCancel').focus();
+    }
+    overlay.querySelector('#modalCancel').addEventListener('click', close);
+    overlay.querySelector('#modalConfirm').addEventListener('click', () => { close(); onConfirm(); });
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
   },
 
   esc(str) {
@@ -40,15 +57,35 @@ export const UI = {
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   },
 
+  // Emoji flags render as bare letters on Windows, so use small flag images
+  // (flagcdn.com). WSL uses its own 3-letter codes (HAW, INA, CRC, POR, RSA…).
+  _ISO2: {
+    USA: 'us', AUS: 'au', BRA: 'br', RSA: 'za', ZAF: 'za', JPN: 'jp', ITA: 'it',
+    FRA: 'fr', PRT: 'pt', POR: 'pt', CRI: 'cr', CRC: 'cr', MAR: 'ma', NZL: 'nz',
+    ESP: 'es', IDN: 'id', INA: 'id', HAW: 'us-hi', CAN: 'ca', IND: 'in',
+    MEX: 'mx', ARG: 'ar', CHL: 'cl', PER: 'pe', ISR: 'il', PAN: 'pa', URU: 'uy',
+    GER: 'de', GBR: 'gb', ENG: 'gb-eng', IRL: 'ie', SLV: 'sv', PHI: 'ph'
+  },
+
   flag(code) {
-    const map = {
-      USA: '🇺🇸', AUS: '🇦🇺', BRA: '🇧🇷', RSA: '🇿🇦', ZAF: '🇿🇦',
-      JPN: '🇯🇵', ITA: '🇮🇹', FRA: '🇫🇷', PRT: '🇵🇹', CRI: '🇨🇷',
-      MAR: '🇲🇦', NZL: '🇳🇿', ESP: '🇪🇸', IDN: '🇮🇩', HAW: '🌺',
-      CAN: '🇨🇦', IND: '🇮🇳', MEX: '🇲🇽', ARG: '🇦🇷', CHL: '🇨🇱',
-      PER: '🇵🇪', INA: '🇮🇩', CRC: '🇨🇷', POR: '🇵🇹', ISR: '🇮🇱'
-    };
-    return map[(code || '').toUpperCase()] || '🏳️';
+    const c = (code || '').toUpperCase();
+    const iso = this._ISO2[c];
+    if (!iso) return c ? `<span class="flag flag--text" title="${this.esc(c)}">${this.esc(c)}</span>` : '';
+    return `<img class="flag" src="https://flagcdn.com/w40/${iso}.png" alt="${this.esc(c)}" title="${this.esc(c)}" width="20" height="15" loading="lazy" />`;
+  },
+
+  /** "Apr 1, 2026" — event dates are calendar days, so format them in UTC. */
+  fmtDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso + (iso.length === 10 ? 'T00:00:00Z' : ''));
+    if (isNaN(d)) return '';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  },
+
+  typeBadge(event) {
+    return event.type === 'season'
+      ? `<span class="pill pill--bonus">🏆 Season Bonus</span>`
+      : '';
   },
 
   rankBadge(n) {
@@ -65,20 +102,15 @@ export const UI = {
   // `status` mirrors WSL's own schedule wording (see scripts/lib/wsl.js).
   // Only a completed event counts towards the leaderboard.
   eventStatusBadge(event) {
-    if (event.completed) {
-      return `<span class="pill pill--green" style="font-size:11px">✅ Completed</span>`;
-    }
+    if (event.completed) return `<span class="pill pill--green">✓ Completed</span>`;
     const map = {
-      live:     ['🔴 Running',  'var(--red)',    '#fff'],
-      on:       ['🔴 Running',  'var(--red)',    '#fff'],
-      standby:  ['🟡 Standby',  'var(--yellow)', '#000'],
-      canceled: ['✕ Canceled',  '',              '']
+      live:     ['● Running', 'pill--live'],
+      on:       ['● Running', 'pill--live'],
+      standby:  ['Standby',   'pill--yellow'],
+      canceled: ['Canceled',  'pill--gray']
     };
-    const entry = map[event.status];
-    if (!entry) return `<span class="pill pill--gray" style="font-size:11px">⏳ Upcoming</span>`;
-    const [label, bg, fg] = entry;
-    const style = bg ? `background:${bg};color:${fg};font-size:11px` : 'font-size:11px';
-    return `<span class="pill${bg ? '' : ' pill--gray'}" style="${style}">${this.esc(label)}</span>`;
+    const [label, cls] = map[event.status] || ['Upcoming', 'pill--gray'];
+    return `<span class="pill ${cls}">${this.esc(label)}</span>`;
   },
 
   sourceBadge(source) {
@@ -91,80 +123,73 @@ export const UI = {
     return `<span class="source-badge source-badge--${cls}"><span class="source-dot"></span>${this.esc(label)}</span>`;
   },
 
-  rankingsTable(data) {
+  rankingsTable(data, cutoff = 0) {
     if (!data || data.length === 0) {
       return `<div class="empty-state"><div class="empty-state__icon">🌊</div><div class="empty-state__title">No rankings data</div><div class="empty-state__desc">Update via Admin page.</div></div>`;
     }
     const rows = data.map(s => `
-      <tr>
+      <tr class="${cutoff && s.rank <= cutoff ? 'row-top' : ''}${cutoff && s.rank === cutoff ? ' row-cut' : ''}">
         <td>${this.rankBadge(s.rank)}</td>
-        <td><span style="margin-right:6px">${this.flag(s.country)}</span><strong>${this.esc(s.name)}</strong></td>
-        <td style="color:var(--text-muted);font-size:12px">${this.esc(s.country)}</td>
-        <td style="font-weight:700;color:var(--accent)">${(s.points || 0).toLocaleString()}</td>
+        <td><span class="surfer">${this.flag(s.country)}<strong>${this.esc(s.name)}</strong></span></td>
+        <td class="num">${(s.points || 0).toLocaleString('en-US')}</td>
       </tr>`).join('');
     return `<div class="table-wrap"><table>
-      <thead><tr><th>#</th><th>Surfer</th><th>Country</th><th>WSL Points</th></tr></thead>
+      <thead><tr><th>#</th><th>Surfer</th><th class="num">WSL Points</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   },
 
-  breakdownTable(score) {
+  _pickRows(picks) {
     const Scoring = window._Scoring;
-    const makeRows = (picks) => picks.map(pick => {
+    if (!picks || picks.length === 0) return '<tr><td colspan="4" class="muted-cell">No picks</td></tr>';
+    return picks.map(pick => {
       const cls = Scoring.classify(pick.points, pick.maxPoints);
-      const actualLabel = pick.actualRank
-        ? `#${pick.actualRank}`
-        : `<span style="color:var(--text-dim)">outside</span>`;
-      return `<tr class="pick-${cls}"><td>${this.esc(pick.name || '—')}</td><td style="color:var(--text-muted)">${this.ordinal(pick.predictedRank)}</td><td>${actualLabel}</td><td class="score-${cls}">${pick.points} pt${pick.points !== 1 ? 's' : ''}</td></tr>`;
+      const actualLabel = pick.actualRank ? `#${pick.actualRank}` : `<span class="text-dim">outside</span>`;
+      return `<tr class="pick-${cls}"><td>${this.esc(pick.name || '—')}</td><td class="text-muted">${this.ordinal(pick.predictedRank)}</td><td>${actualLabel}</td><td class="score-${cls}">${pick.points} pt${pick.points !== 1 ? 's' : ''}</td></tr>`;
     }).join('');
-    const sectionStyle = `background:var(--surface);color:var(--text-muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;padding:8px 14px`;
-    return `<div class="breakdown"><div class="table-wrap"><table>
+  },
+
+  _pickTable(score, menLabel = '🏄 Men — Top 5', womenLabel = '🏄‍♀️ Women — Top 3') {
+    return `<div class="table-wrap"><table>
       <thead><tr><th>Surfer</th><th>Predicted</th><th>Actual</th><th>Points</th></tr></thead>
       <tbody>
-        <tr><td colspan="4" style="${sectionStyle}">🏄 Men — Top 5</td></tr>
-        ${makeRows(score.men) || '<tr><td colspan="4" style="color:var(--text-dim);padding:10px 14px">No picks</td></tr>'}
-        <tr><td colspan="4" style="${sectionStyle}">🏄‍♀️ Women — Top 3</td></tr>
-        ${makeRows(score.women) || '<tr><td colspan="4" style="color:var(--text-dim);padding:10px 14px">No picks</td></tr>'}
-      </tbody></table></div></div>`;
+        <tr><td colspan="4" class="section-cell">${menLabel}</td></tr>
+        ${this._pickRows(score.men)}
+        <tr><td colspan="4" class="section-cell">${womenLabel}</td></tr>
+        ${this._pickRows(score.women)}
+      </tbody></table></div>`;
+  },
+
+  breakdownTable(score) {
+    return `<div class="breakdown">${this._pickTable(score)}</div>`;
   },
 
   eventBreakdownSections(eventScores) {
-    const Scoring = window._Scoring;
     if (!eventScores || eventScores.length === 0) return '';
     return eventScores.map(({ event, score }) => {
-      const makeRows = (picks) => picks.map(pick => {
-        const cls = Scoring.classify(pick.points, pick.maxPoints);
-        const actualLabel = pick.actualRank
-          ? `#${pick.actualRank}`
-          : `<span style="color:var(--text-dim)">outside</span>`;
-        return `<tr class="pick-${cls}"><td>${this.esc(pick.name || '—')}</td><td style="color:var(--text-muted)">${this.ordinal(pick.predictedRank)}</td><td>${actualLabel}</td><td class="score-${cls}">${pick.points} pt${pick.points !== 1 ? 's' : ''}</td></tr>`;
-      }).join('');
-      const sectionStyle = `background:var(--surface);color:var(--text-muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;padding:8px 14px`;
-      const typeBadge = event.type === 'season'
-        ? `<span style="font-size:10px;background:var(--yellow);color:#000;padding:1px 6px;border-radius:10px;margin-left:6px">SEASON BONUS</span>`
-        : '';
       const tableId = `evtable-${this.esc(event.id)}`;
       return `
-        <div style="margin-bottom:4px">
-          <div data-ev-toggle="${tableId}" style="padding:10px 16px;background:var(--card-bg);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;cursor:pointer">
-            <span style="font-size:13px;font-weight:700">${this.esc(event.name)}${typeBadge}</span>
-            <span style="display:flex;align-items:center;gap:10px">
-              <span style="font-weight:800;color:var(--accent)">${score.total} pts</span>
-              <span data-ev-chevron="${tableId}" style="font-size:16px;color:var(--text-muted);transition:transform .2s;display:inline-block;transform:rotate(-90deg)">⌄</span>
-            </span>
-          </div>
-          <div id="${tableId}" style="display:none">
-            <div class="table-wrap"><table>
-              <thead><tr><th>Surfer</th><th>Predicted</th><th>Actual</th><th>Points</th></tr></thead>
-              <tbody>
-                <tr><td colspan="4" style="${sectionStyle}">🏄 Men</td></tr>
-                ${makeRows(score.men) || '<tr><td colspan="4" style="color:var(--text-dim);padding:10px 14px">No picks</td></tr>'}
-                <tr><td colspan="4" style="${sectionStyle}">🏄‍♀️ Women</td></tr>
-                ${makeRows(score.women) || '<tr><td colspan="4" style="color:var(--text-dim);padding:10px 14px">No picks</td></tr>'}
-              </tbody>
-            </table></div>
-          </div>
+        <div class="ev-section">
+          <button type="button" class="ev-section__head" data-ev-toggle="${tableId}" aria-expanded="false">
+            <span class="ev-section__name">${this.esc(event.name)} ${this.typeBadge(event)}</span>
+            <span class="ev-section__pts">${score.total} pts</span>
+            <span class="chev" aria-hidden="true">⌄</span>
+          </button>
+          <div id="${tableId}" hidden>${this._pickTable(score, '🏄 Men', '🏄‍♀️ Women')}</div>
         </div>`;
     }).join('');
+  },
+
+  /** Wire every [data-ev-toggle] / [data-body-toggle] button inside root. */
+  bindToggles(root = document) {
+    root.querySelectorAll('[data-ev-toggle], [data-body-toggle]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const target = document.getElementById(btn.dataset.evToggle || btn.dataset.bodyToggle);
+        if (!target) return;
+        target.hidden = !target.hidden;
+        btn.setAttribute('aria-expanded', String(!target.hidden));
+      });
+    });
   },
 
   startCountdown(elementId, msRemaining, onExpire) {
@@ -191,7 +216,8 @@ export const UI = {
     const burger = document.getElementById('navBurger');
     const links  = document.getElementById('navLinks');
     if (!burger || !links) return;
-    burger.addEventListener('click', () => links.classList.toggle('open'));
-    links.querySelectorAll('.nav__link').forEach(a => a.addEventListener('click', () => links.classList.remove('open')));
+    const set = open => { links.classList.toggle('open', open); burger.setAttribute('aria-expanded', String(open)); };
+    burger.addEventListener('click', () => set(!links.classList.contains('open')));
+    links.querySelectorAll('.nav__link').forEach(a => a.addEventListener('click', () => set(false)));
   }
 };

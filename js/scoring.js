@@ -114,7 +114,8 @@ export const Scoring = {
       return { participant: p, total, eventScores, hasPredictions: !!predictions };
     });
 
-    rows.sort((a, b) => b.total - a.total);
+    // Ties keep a stable, readable order (alphabetical) and share a rank.
+    rows.sort((a, b) => b.total - a.total || a.participant.name.localeCompare(b.participant.name));
 
     let displayRank = 1;
     rows.forEach((row, i) => {
@@ -123,6 +124,91 @@ export const Scoring = {
     });
 
     return rows;
+  },
+
+  /** The season is over once its World Rankings bonus has been scored. */
+  isSeasonComplete(events) {
+    return events.some(e => e.type === 'season' && e.completed);
+  },
+
+  /**
+   * Cumulative points after each completed event, for the "season race".
+   * Returns { events: [event…], series: [{ participant, points: [n…], cumulative: [n…], ranks: [n…] }] }
+   * — one entry per completed event, in season order. Only participants with picks.
+   */
+  buildSeasonRace(leaderboard) {
+    const scored = leaderboard.filter(r => r.hasPredictions);
+    if (scored.length === 0) return { events: [], series: [] };
+    const events = scored[0].eventScores.map(es => es.event);
+
+    const series = scored.map(row => {
+      let run = 0;
+      const points = row.eventScores.map(es => es.score.total);
+      const cumulative = points.map(p => (run += p));
+      return { participant: row.participant, points, cumulative, ranks: [] };
+    });
+
+    events.forEach((_, i) => {
+      const sorted = [...series].sort((a, b) => b.cumulative[i] - a.cumulative[i]);
+      let rank = 1;
+      sorted.forEach((s, j) => {
+        if (j > 0 && s.cumulative[i] < sorted[j - 1].cumulative[i]) rank = j + 1;
+        s.ranks[i] = rank;
+      });
+    });
+
+    return { events, series };
+  },
+
+  /**
+   * Headline facts for the season recap. Pure: derived from the leaderboard
+   * and the events only.
+   */
+  buildSeasonSummary(leaderboard, events) {
+    const scored = leaderboard.filter(r => r.hasPredictions);
+    if (scored.length === 0) return null;
+
+    const bonus = events.find(e => e.type === 'season' && e.completed) || null;
+
+    // Best single competition (the bonus is a different scale, so it's excluded).
+    let bestEvent = null;
+    for (const row of scored) {
+      for (const { event, score } of row.eventScores) {
+        if (event.type === 'season') continue;
+        if (!bestEvent || score.total > bestEvent.points) {
+          bestEvent = { participant: row.participant, event, points: score.total };
+        }
+      }
+    }
+
+    // Most competition wins (top score of an event, ties count for everyone tied).
+    const wins = new Map(scored.map(r => [r.participant.id, 0]));
+    const comps = scored[0].eventScores.filter(es => es.event.type !== 'season').map(es => es.event.id);
+    for (const eid of comps) {
+      const totals = scored.map(r => ({ id: r.participant.id, t: r.eventScores.find(es => es.event.id === eid).score.total }));
+      const top = Math.max(...totals.map(x => x.t));
+      totals.filter(x => x.t === top).forEach(x => wins.set(x.id, wins.get(x.id) + 1));
+    }
+    const mostWinsCount = Math.max(...wins.values());
+    const mostWins = scored.filter(r => wins.get(r.participant.id) === mostWinsCount).map(r => r.participant);
+
+    const bonusScores = bonus
+      ? scored.map(r => ({ participant: r.participant, points: r.eventScores.find(es => es.event.id === bonus.id)?.score.total || 0 }))
+          .sort((a, b) => b.points - a.points)
+      : [];
+
+    return {
+      champion: scored[0],
+      podium: scored.slice(0, 3),
+      margin: scored.length > 1 ? scored[0].total - scored[1].total : null,
+      bestEvent,
+      mostWins: { participants: mostWins, count: mostWinsCount, of: comps.length },
+      bonus,
+      bonusWinner: bonusScores[0] || null,
+      worldChamps: bonus
+        ? { men: (bonus.men || []).find(s => s.rank === 1) || null, women: (bonus.women || []).find(s => s.rank === 1) || null }
+        : null
+    };
   },
 
   classify(points, maxPoints) {

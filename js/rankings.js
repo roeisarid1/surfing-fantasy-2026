@@ -1,57 +1,28 @@
 /* ============================================================
-   rankings.js — Rankings data provider.
-
-   Priority:
-     1. Firestore override (set via Admin page, shared with everyone)
-     2. Local JSON files (data/current-rankings-*.json)
-
-   Firestore collection: "overrides", documents: "men" / "women"
+   rankings.js — Admin overrides of the WSL rankings.
+   Reading the rankings for display lives in data.js
+   (Firestore override → scraped JSON). Firestore: "overrides/men|women".
    ============================================================ */
-import { db, doc, getDoc, setDoc, deleteDoc } from './firebase.js';
+import { Data } from './data.js';
+
+const fb = () => import('./firebase.js');
 
 export const Rankings = {
 
-  async get(gender) {
-    // 1. Firestore override
-    try {
-      const snap = await getDoc(doc(db, 'overrides', gender));
-      if (snap.exists() && snap.data().data?.length > 0) {
-        return { data: snap.data().data, source: 'override' };
-      }
-    } catch (e) {
-      console.warn('[Rankings] Firestore override read failed:', e.message);
-    }
-
-    // 2. Local JSON
-    try {
-      const res = await fetch('data/current-rankings-' + gender + '.json?v=' + Date.now());
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      return { data, source: 'local' };
-    } catch (e) {
-      console.warn('[Rankings] JSON load failed:', e.message);
-    }
-
-    return { data: [], source: 'empty' };
-  },
-
-  async getBoth() {
-    const [men, women] = await Promise.all([this.get('men'), this.get('women')]);
-    return { men, women };
-  },
-
   async setOverride(gender, data) {
-    await setDoc(doc(db, 'overrides', gender), {
-      updatedAt: new Date().toISOString(),
-      data
-    });
+    const { db, doc, setDoc } = await fb();
+    await setDoc(doc(db, 'overrides', gender), { updatedAt: new Date().toISOString(), data });
+    Data.invalidate();
   },
 
   async clearOverride(gender) {
+    const { db, doc, deleteDoc } = await fb();
     await deleteDoc(doc(db, 'overrides', gender));
+    Data.invalidate();
   },
 
   async getOverride(gender) {
+    const { db, doc, getDoc } = await fb();
     const snap = await getDoc(doc(db, 'overrides', gender));
     return snap.exists() ? snap.data() : null;
   }
