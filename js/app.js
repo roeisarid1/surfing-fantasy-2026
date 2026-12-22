@@ -12,7 +12,7 @@ import { Router }       from './router.js';
 import { UI }           from './ui.js';
 import { renderSeasonRace, shortEventName, SERIES_COLORS } from './chart.js';
 import { Picks }        from './picks.js';
-import { Pins }         from './pins.js';
+import { Pins, Me }     from './pins.js';
 import { SEASONS, SEASON_YEARS, CURRENT_SEASON, selectedSeason, setSelectedSeason, dataPath } from './seasons.js';
 
 // Expose Scoring to UI helpers
@@ -134,6 +134,10 @@ function picksOpenCard(data) {
         </div>
         <div class="chips">${chips || '<span class="text-dim small">No participants yet</span>'}</div>
         <div class="open-ev__count">${pickedCount(data, ev)} of ${data.participants.length} picked · tap a name to make or change picks</div>
+        <div class="open-ev__tools">
+          <a class="btn btn-secondary btn-sm" href="https://wa.me/?text=${encodeURIComponent(remindText(data, ev, close))}" target="_blank" rel="noopener">📣 Remind on WhatsApp</a>
+          ${close ? `<button type="button" class="btn btn-secondary btn-sm" data-ics="${UI.esc(ev.id)}">📅 Add to calendar</button>` : ''}
+        </div>
       </div>`;
   }).join('');
   return `
@@ -141,6 +145,93 @@ function picksOpenCard(data) {
       <div class="card-head"><h2>Picks are open</h2><a href="#/rules" class="text-dim small">How it works →</a></div>
       ${items}
     </div>`;
+}
+
+const siteUrl = () => location.origin + location.pathname;
+
+/** A ready message for the group chat: the deadline and who hasn't picked yet. */
+function remindText(data, ev, close) {
+  const mine = data.picks[ev.id] || {};
+  const missing = data.participants.filter(p => !mine[p.id]).map(p => p.name);
+  return [
+    `🏄 Fantasy Surf League · ${evTitle(ev)}`,
+    close ? `Picks close ${fmtClose(close)} (${UI.fmtDuration(close - Date.now())} left).` : 'Picks close when the event starts.',
+    missing.length ? `Still to pick: ${missing.join(', ')}` : 'Everyone has picked ✓',
+    siteUrl()
+  ].join('\n');
+}
+
+/** A calendar file for a picks deadline, with reminders a day and an hour ahead. */
+function downloadIcs(ev, close) {
+  const z = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const esc = t => String(t).replace(/([,;\\])/g, '\\$1');
+  const alarm = (before, text) => ['BEGIN:VALARM', `TRIGGER:${before}`, 'ACTION:DISPLAY', `DESCRIPTION:${esc(text)}`, 'END:VALARM'];
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Fantasy Surf League//Picks//EN', 'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:${ev.id}-picks-close@fantasy-surf-league`,
+    `DTSTAMP:${z(Date.now())}`,
+    `DTSTART:${z(close - 60 * 60 * 1000)}`,
+    `DTEND:${z(close)}`,
+    `SUMMARY:${esc(`🏄 Picks close: ${evTitle(ev)}`)}`,
+    `DESCRIPTION:${esc(`Make or change your picks before ${fmtClose(close)}: ${siteUrl()}`)}`,
+    `URL:${siteUrl()}`,
+    // Triggers count from the start, which is an hour before the deadline.
+    ...alarm('-PT23H', 'Picks close tomorrow'),
+    ...alarm('PT0M', 'Picks close in an hour'),
+    'END:VEVENT', 'END:VCALENDAR'
+  ];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' }));
+  a.download = `picks-${ev.id}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+/** "Hi Roei": this device's participant and their open picks, one tap away. */
+function meCard(data) {
+  if (!isPerEvent(data) || data.year !== CURRENT_SEASON) return '';
+  const me = data.participants.find(p => p.id === Me.id());
+  if (!me) return '';
+  const now = Date.now();
+  const rows = Picks.openEvents(data.events, now).slice(0, 2).map(ev => {
+    const has = !!data.picks[ev.id]?.[me.id];
+    const close = Picks.closesAt(ev, data.events);
+    return `
+      <a class="me-row" href="#/picks/${UI.esc(me.id)}/${UI.esc(ev.id)}">
+        <span class="me-row__main">
+          <span class="me-row__name">${ev.type === 'season' ? '🏆 ' : ''}${UI.esc(evTitle(ev))}</span>
+          ${close ? `<span class="me-row__when">closes in ${UI.fmtDuration(close - now)}</span>` : ''}
+        </span>
+        <span class="pill ${has ? 'pill--green' : 'pill--yellow'}">${has ? '✓ Picked · change' : 'Pick now →'}</span>
+      </a>`;
+  }).join('');
+  return `
+    <div class="card section-gap me-card">
+      <div class="card-head">
+        <h2>👋 Hi ${UI.esc(me.name)}</h2>
+        <button type="button" class="linklike small" data-not-me>Not ${UI.esc(me.name)}?</button>
+      </div>
+      ${rows || '<p class="text-dim small">No picks are open right now.</p>'}
+      <a href="#/predictions/${UI.esc(me.id)}" class="card-link">All my picks →</a>
+    </div>`;
+}
+
+/** Once an event's picks close: a way in to see everyone's. */
+function revealCard(data) {
+  if (!isPerEvent(data)) return '';
+  const ev = Picks.competitions(data.events).find(e => !e.completed && !Picks.isOpen(e, data.events));
+  if (!ev) return '';
+  const live = ev.status === 'live' || ev.status === 'on';
+  return `
+    <a class="card section-gap reveal-cta" href="#/reveal/${UI.esc(ev.id)}">
+      <span class="reveal-cta__icon" aria-hidden="true">👀</span>
+      <span class="reveal-cta__text"><strong>${live ? `${UI.esc(ev.name)} is on` : `Picks for ${UI.esc(ev.name)} are in`}</strong>
+        <span class="text-dim small">See everyone's picks side by side${live ? ', with where each surfer stands' : ''}</span></span>
+      <span class="leaderboard-row__chevron" aria-hidden="true">›</span>
+    </a>`;
 }
 
 /** Before a season's first result: last season's champion, one tap from its final. */
@@ -222,6 +313,8 @@ function viewDashboard() {
         <p>WSL Championship Tour · ${isPerEvent(data) ? 'Season picks + fresh picks for every event' : 'Season-long prediction league'}</p>
       </div>
       ${hallOfFame(data)}
+      ${meCard(data)}
+      ${revealCard(data)}
       ${picksOpenCard(data)}
       <div class="card-grid">
         <div class="stat-card"><div class="stat-card__value">${participants.length}</div><div class="stat-card__label">Participants</div></div>
@@ -707,7 +800,7 @@ function renderPicksHub(id, data) {
       <a href="#/participants" class="btn btn-secondary btn-sm">← Back</a>
       <h1 class="picks-top__title">${UI.esc(participant.name)}'s picks · ${data.year}</h1>
     </div>
-    <p class="hint">Season picks are scored once, against the final world rankings. Every event gets its own picks, which close 12 hours before the event window opens.${data.season.carryOver ? ' Miss one and your previous picks count.' : ''}</p>
+    <p class="hint">Season picks are scored once, against the final world rankings. Every event gets its own picks, which close 12 hours before the event window opens and stay hidden from the others until then.${data.season.carryOver ? ' Miss one and your previous picks count.' : ''}</p>
     <div class="hub">${rows}</div>
   `);
 }
@@ -741,6 +834,24 @@ function renderEventPicks(id, eid, data, pools) {
     const s = events.find(e => e.type === 'season');
     const sd = s && data.picks[s.id]?.[id];
     if (sd) { fills.season = sd; actions.push(`<button type="button" class="btn btn-secondary btn-sm" data-fill="season">↺ Copy my season picks</button>`); }
+  }
+
+  // While picks are open, a saved set is only shown on its owner's device.
+  if (open && doc && !Pins.isMine(participant)) {
+    setView(`
+      <div class="picks-top">
+        <a href="#/predictions/${UI.esc(id)}" class="btn btn-secondary btn-sm">← Back</a>
+        <h1 class="picks-top__title">${UI.esc(participant.name)} · ${isSeason ? '🏆 Season picks' : UI.esc(ev.name)}</h1>
+      </div>
+      <div class="lock-banner lock-banner--editing"><span>✓ ${UI.esc(participant.name)} has picked. Everyone's picks stay hidden until ${close ? `<strong>${fmtClose(close)}</strong>` : 'the event starts'}.</span></div>
+      <div class="hidden-picks">
+        <div class="hidden-picks__icon" aria-hidden="true">🙈</div>
+        <button type="button" class="btn btn-primary" id="btnItsMe">🔑 It's me — show and change</button>
+      </div>`);
+    document.getElementById('btnItsMe')?.addEventListener('click', async () => {
+      if (await Pins.unlock(id, participant.name)) refreshView();
+    });
+    return;
   }
 
   const shown = open ? doc : used;
@@ -788,6 +899,64 @@ function renderEventPicks(id, eid, data, pools) {
     },
     countdown: open && close ? { ms: () => close - Date.now(), onExpire: () => { UI.toast('Picks are now closed'); refreshView(); } } : null
   });
+}
+
+/* ============================================================
+   VIEW: REVEAL — everyone's picks for one event, once they close
+   ============================================================ */
+function viewReveal(eid) { showData(data => renderReveal(eid, data)); }
+
+function renderReveal(eid, data) {
+  const ev = data.events.find(e => e.id === eid);
+  if (!ev || !isPerEvent(data)) { notFound('Not found', '#/events'); return; }
+  const isSeason = ev.type === 'season';
+  const close = Picks.closesAt(ev, data.events);
+  const head = `
+    <div class="picks-top">
+      <a href="#/events" class="btn btn-secondary btn-sm">← Events</a>
+      <h1 class="picks-top__title">👀 ${UI.esc(evTitle(ev))}</h1>
+    </div>`;
+
+  if (Picks.isOpen(ev, data.events)) {
+    setView(head + `
+      <div class="lock-banner lock-banner--open"><span>🙈 Everyone's picks stay hidden until ${close ? `<strong>${fmtClose(close)}</strong>` : 'the event starts'}. ${pickedCount(data, ev)} of ${data.participants.length} have picked so far.</span></div>`);
+    return;
+  }
+
+  const resolve = Picks.resolver(data);
+  const live = isSeason
+    ? { men: data.rankings.men.data, women: data.rankings.women.data }
+    : (ev.men?.length || ev.women?.length) ? { men: ev.men, women: ev.women } : null;
+  const rows = data.participants.map(p => {
+    const used = resolve(p.id, ev);
+    return { p, used, score: ev.completed && used ? Scoring.scoreParticipantForEvent(used, ev) : null };
+  });
+  // Scored: best first. Before that: whoever has picks first, in join order.
+  if (ev.completed) rows.sort((a, b) => (b.score?.total ?? -1) - (a.score?.total ?? -1) || a.p.name.localeCompare(b.p.name));
+  else rows.sort((a, b) => !!b.used - !!a.used);
+
+  const list = (row, prefix) => {
+    const chip = pickChip(row.score, live, { men: isSeason ? 5 : 8, women: isSeason ? 3 : 4 });
+    return `<ol class="reveal-list">${row.used[prefix].map((name, i) => `
+      <li><span class="reveal-list__rank">${UI.ordinal(i + 1)}</span><span class="reveal-list__name">${UI.esc(name || '—')}</span>${name ? chip(prefix, name, i) : ''}</li>`).join('')}</ol>`;
+  };
+  const cards = rows.map(row => `
+    <div class="card reveal-card">
+      <div class="reveal-card__head">
+        <a class="reveal-card__name" href="#/picks/${UI.esc(row.p.id)}/${UI.esc(ev.id)}">${UI.esc(row.p.name)}</a>
+        ${row.score ? `<strong class="reveal-card__pts">${row.score.total} pts</strong>` : ''}
+      </div>
+      ${!row.used
+        ? '<p class="text-dim small">No picks</p>'
+        : `${row.used.carriedFrom ? `<div class="ev-section__carried">↺ carried from ${UI.esc(shortEventName(row.used.carriedFrom))}</div>` : ''}
+           <div class="reveal-card__label">🏄 Men</div>${list(row, 'men')}
+           <div class="reveal-card__label">🏄‍♀️ Women</div>${list(row, 'women')}`}
+    </div>`).join('');
+
+  const hint = ev.completed
+    ? 'Next to each pick: where the surfer finished and the points it earned.'
+    : live ? `Next to each pick: where the surfer stands ${isSeason ? 'in the world ranking' : 'in the event'} right now.` : 'Points appear once the results are in.';
+  setView(head + `<p class="hint">${hint}</p><div class="reveal-grid">${cards}</div>`);
 }
 
 /* ============================================================
@@ -857,7 +1026,7 @@ function renderEvents(data) {
         const close = Picks.closesAt(event, events);
         picksLine = Picks.isOpen(event, events, now)
           ? `<div class="event-card__picks">🎯 Picks close ${close ? `${fmtClose(close)} · ${UI.fmtDuration(close - now)} left` : 'when the event starts'} · <strong>${pickedCount(data, event)}/${participants.length}</strong> picked</div>`
-          : `<div class="event-card__picks">🔒 Picks closed</div>`;
+          : `<div class="event-card__picks">🔒 Picks closed · <a href="#/reveal/${UI.esc(event.id)}">👀 See everyone's picks</a></div>`;
       }
       return `
         <div class="event-card event-card--pending${event.status === 'canceled' ? ' event-card--canceled' : ''}${live ? ' event-card--live' : ''}">
@@ -923,6 +1092,7 @@ function renderEvents(data) {
           <span class="chev" aria-hidden="true">⌄</span>
         </button>
         <div id="${bodyId}" hidden>
+          ${perEvent ? `<a class="event-card__reveal" href="#/reveal/${UI.esc(event.id)}">👀 Everyone's picks side by side →</a>` : ''}
           ${hasPodium ? `
           <div class="podium-cols">
             ${podiumCol(topMen, event.type === 'season' ? '🏄 Men — Final top 5' : '🏄 Men — Top finishes')}
@@ -1436,7 +1606,16 @@ UI.initNavBurger();
 })();
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-season]');
-  if (b) { e.preventDefault(); switchSeason(Number(b.dataset.season)); window.scrollTo(0, 0); }
+  if (b) { e.preventDefault(); switchSeason(Number(b.dataset.season)); window.scrollTo(0, 0); return; }
+  const ics = e.target.closest('[data-ics]');
+  if (ics) {
+    const data = Data.peek(selectedSeason());
+    const ev = data?.events.find(x => x.id === ics.dataset.ics);
+    const close = ev && Picks.closesAt(ev, data.events);
+    if (close) downloadIcs(ev, close);
+    return;
+  }
+  if (e.target.closest('[data-not-me]')) { Me.clear(); refreshView(); }
 });
 
 const go = fn => params => { _route++; window.scrollTo(0, 0); fn(params); };
@@ -1459,6 +1638,7 @@ Router
   .on('/participants',        go(() => viewParticipants()))
   .on('/predictions/:id',     go(params => viewPredictions(params.id)))
   .on('/picks/:id/:eid',      go(params => viewEventPicks(params.id, params.eid)))
+  .on('/reveal/:eid',         go(params => viewReveal(params.eid)))
   .on('/admin',               go(() => viewAdmin()));
 
 Router.start();

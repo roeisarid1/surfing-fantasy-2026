@@ -24,10 +24,27 @@ export async function hashPin(pid, pin) {
 
 export const validPin = pin => /^\d{4}$/.test(pin);
 
-const remember = (pid, hash) => { try { localStorage.setItem(deviceKey(pid), hash); } catch { /* private mode */ } };
+const ME_KEY = 'sfl:me';
+const remember = (pid, hash) => {
+  try { localStorage.setItem(deviceKey(pid), hash); localStorage.setItem(ME_KEY, pid); } catch { /* private mode */ }
+};
 const remembered = pid => { try { return localStorage.getItem(deviceKey(pid)); } catch { return null; } };
 
+/** Who uses this device: the last participant whose PIN was set or entered here. */
+export const Me = {
+  id() { try { return localStorage.getItem(ME_KEY); } catch { return null; } },
+  clear() { try { localStorage.removeItem(ME_KEY); } catch { /* private mode */ } }
+};
+
 export const Pins = {
+  /**
+   * This device has the participant's current PIN (it was set or typed here,
+   * and not reset since). `participant` comes from the snapshot, with pinHash.
+   */
+  isMine(participant) {
+    return !!participant?.pinHash && remembered(participant.id) === participant.pinHash;
+  },
+
   /** The stored hash, read fresh from Firestore (never from the cached snapshot). */
   async storedHash(pid) {
     const { db, doc, getDoc } = await fb();
@@ -64,7 +81,7 @@ export const Pins = {
       return true;
     }
 
-    if (remembered(pid) === stored) return true;
+    if (remembered(pid) === stored) { remember(pid, stored); return true; }
 
     const pin = await UI.pinDialog({
       title: `${name}'s PIN`,

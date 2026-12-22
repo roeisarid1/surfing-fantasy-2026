@@ -860,6 +860,38 @@ button.pool-item { width: 100%; background: none; border: 0; border-bottom: 1px 
 button.pool-item:last-child { border-bottom: 0; }
 .pool-item[hidden] { display: none; }
 .hub { display: flex; flex-direction: column; gap: 8px; }
+/* ---------- Picks open: tools, "Hi …", reveal ---------- */
+.open-ev__tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.me-card .card-head { align-items: baseline; }
+.me-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 0;
+  border-top: 1px solid var(--border); color: var(--text);
+}
+.me-row:first-of-type { border-top: 0; }
+.me-row:hover { color: var(--text); }
+.me-row:hover .me-row__name { color: var(--accent); }
+.me-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.me-row__name { font-weight: 800; color: var(--sand); }
+.me-row__when { font-size: 12px; color: var(--text-dim); }
+.reveal-cta { display: flex; align-items: center; gap: 14px; color: var(--text); transition: border-color .2s; }
+.reveal-cta:hover { border-color: var(--accent); color: var(--text); }
+.reveal-cta__icon { font-size: 26px; }
+.reveal-cta__text { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.reveal-cta__text strong { color: var(--sand); }
+.event-card__reveal { display: block; padding: 12px 20px 0; font-size: 13px; font-weight: 800; }
+.hidden-picks { text-align: center; padding: 40px 16px; }
+.hidden-picks__icon { font-size: 44px; margin-bottom: 14px; }
+.reveal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; align-items: start; }
+.reveal-card { padding: 16px 18px; }
+.reveal-card__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.reveal-card__name { font-weight: 800; font-size: 17px; color: var(--sand); }
+.reveal-card__pts { font-family: var(--font-display); font-size: 20px; color: var(--accent); font-weight: 400; }
+.reveal-card__label { font-size: 11px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text-dim); margin: 10px 0 4px; }
+.reveal-list { list-style: none; margin: 0; padding: 0; }
+.reveal-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; }
+.reveal-list__rank { width: 30px; flex-shrink: 0; font-size: 11px; font-weight: 800; color: var(--text-dim); text-transform: uppercase; }
+.reveal-list__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .hub-row {
   display: flex; align-items: center; gap: 12px; padding: 12px 16px; min-height: 56px;
   background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
