@@ -5,8 +5,6 @@
 import { Storage }      from './storage.js';
 import { Scoring }      from './scoring.js';
 import { Participants } from './participants.js';
-import { Rankings }     from './rankings.js';
-import { Events }       from './events.js';
 import { Data, sameData } from './data.js';
 import { Router }       from './router.js';
 import { UI }           from './ui.js';
@@ -411,7 +409,6 @@ function renderSeasonFinale(s, leaderboard, counts, year) {
    ============================================================ */
 function viewParticipants() {
   showData(data => {
-    const isAdmin = Storage.isAdmin();
     const list = data.participants;
     const perEvent = isPerEvent(data);
     const next = perEvent ? Picks.openEvents(data.events)[0] : null;
@@ -444,10 +441,6 @@ function viewParticipants() {
             : ' <span class="pill pill--yellow" title="Whoever sets a PIN first owns this name">No PIN yet</span>') : ''}</div>
           <div class="participant-row__actions">
             <a href="#/predictions/${UI.esc(p.id)}" class="btn btn-primary btn-sm">${action}</a>
-            ${isAdmin ? `<button class="btn btn-secondary btn-sm btn-rename" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Rename</button>` : ''}
-            ${isAdmin && perEvent ? `<button class="btn btn-secondary btn-sm btn-pin-set" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">🔑 Set PIN</button>` : ''}
-            ${isAdmin && perEvent && p.hasPin ? `<button class="btn btn-secondary btn-sm btn-pin-reset" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Reset PIN</button>` : ''}
-            ${isAdmin ? `<button class="btn btn-danger btn-sm btn-delete" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}" aria-label="Delete ${UI.esc(p.name)}">✕</button>` : ''}
           </div>
         </div>`;
     }).join('');
@@ -457,107 +450,16 @@ function viewParticipants() {
         <h1>Participants</h1>
         <p>${perEvent ? 'Everyone in the league and where their picks stand.' : 'Manage league members and their pick submissions.'}</p>
       </div>
-      ${isAdmin ? `
-      <div class="card section-gap">
-        <h3 class="card-label">Add participant</h3>
-        <div class="form-row">
-          <div class="form-group">
-            <input type="text" id="newName" placeholder="Enter name…" maxlength="40" aria-label="New participant name" />
-          </div>
-          <button class="btn btn-primary" id="btnAdd">Add</button>
-        </div>
-      </div>` : ''}
       ${perEvent && list.some(p => !p.hasPin) ? `<p class="hint">🔑 Names marked <strong>No PIN yet</strong> aren't protected: open your name and tap <strong>Set my PIN</strong>, so nobody else can pick for you.</p>` : ''}
       ${list.length === 0
         ? `<div class="empty-state">
             <div class="empty-state__icon">👥</div>
             <div class="empty-state__title">No participants yet</div>
-            <div class="empty-state__desc">${isAdmin ? 'Add the first league member above.' : 'The admin adds league members.'}</div>
+            <div class="empty-state__desc">The admin adds league members (Admin page).</div>
            </div>`
         : `<div id="participantList">${rows}</div>`}
     `);
 
-    const doAdd = async () => {
-      const input = document.getElementById('newName');
-      const name  = input?.value.trim();
-      if (!name) { UI.toast('Please enter a name'); return; }
-      if (list.some(p => p.name.trim().toLowerCase() === name.toLowerCase())) { UI.toast(`"${name}" is already in the league`); return; }
-      input.value = '';
-      try { await Participants.add(name); } catch (e) { UI.toast('❌ ' + e.message); return; }
-      UI.toast(`"${name}" added!`);
-      refreshView();
-    };
-    document.getElementById('btnAdd')?.addEventListener('click', doAdd);
-    document.getElementById('newName')?.addEventListener('keydown', e => { if (e.key === 'Enter') doAdd(); });
-
-    document.querySelectorAll('.btn-rename').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id   = btn.dataset.id;
-        const name = btn.dataset.name;
-        const row  = document.getElementById('prow-' + id);
-        if (!row) return;
-        row.querySelector('.participant-row__name').innerHTML = `
-          <div class="inline-edit-form">
-            <input type="text" id="rename-${UI.esc(id)}" value="${UI.esc(name)}" maxlength="40" aria-label="New name" />
-            <button class="btn btn-success btn-sm" id="saveRename-${UI.esc(id)}">Save</button>
-            <button class="btn btn-secondary btn-sm" id="cancelRename-${UI.esc(id)}">Cancel</button>
-          </div>`;
-        document.getElementById(`rename-${id}`)?.focus();
-        document.getElementById(`saveRename-${id}`)?.addEventListener('click', async () => {
-          const val = document.getElementById(`rename-${id}`)?.value.trim();
-          if (!val) return;
-          await Participants.update(id, val);
-          UI.toast(`Renamed to "${val}"`);
-          refreshView();
-        });
-        document.getElementById(`cancelRename-${id}`)?.addEventListener('click', () => {
-          row.querySelector('.participant-row__name').textContent = name;
-        });
-        document.getElementById(`rename-${id}`)?.addEventListener('keydown', e => {
-          if (e.key === 'Enter') document.getElementById(`saveRename-${id}`)?.click();
-        });
-      });
-    });
-
-    document.querySelectorAll('.btn-pin-set').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const p = list.find(x => x.id === btn.dataset.id);
-        const pin = await UI.pinDialog({
-          title: `Set ${p.name}'s PIN`,
-          message: `Choose a 4-digit PIN for ${p.name}, then tell them privately.${p.hasPin ? ' Their current PIN stops working.' : ''}`,
-          confirm: true,
-          check: async (a, b) => {
-            if (a !== b) return "The two PINs don't match";
-            try { await Pins.setFor(p, a); return null; } catch (e) { return e.message; }
-          }
-        });
-        if (pin === null) return;
-        Data.invalidate();
-        UI.toast(`🔑 ${p.name}'s PIN is set`);
-        refreshView();
-      });
-    });
-
-    document.querySelectorAll('.btn-pin-reset').forEach(btn => {
-      btn.addEventListener('click', () => {
-        UI.confirm('Reset PIN', `${btn.dataset.name}'s PIN stops working. They (or you, with Set PIN) choose a new one.`, async () => {
-          try { await Pins.reset(list.find(p => p.id === btn.dataset.id)); } catch (e) { UI.toast('❌ ' + e.message); return; }
-          Data.invalidate();
-          UI.toast(`${btn.dataset.name}'s PIN was reset`);
-          refreshView();
-        }, { confirmLabel: 'Reset' });
-      });
-    });
-
-    document.querySelectorAll('.btn-delete').forEach(btn => {
-      btn.addEventListener('click', () => {
-        UI.confirm('Delete participant', `Remove "${btn.dataset.name}" and every pick they made, in every season?`, async () => {
-          await Participants.delete(btn.dataset.id);
-          UI.toast(`"${btn.dataset.name}" removed`);
-          refreshView();
-        }, { confirmLabel: 'Delete', typeToConfirm: btn.dataset.name });
-      });
-    });
   });
 }
 
@@ -1465,214 +1367,164 @@ async function viewAdmin() {
     return;
   }
 
-  const year = selectedSeason();
+  // Admin is always about the season being played.
+  const year = CURRENT_SEASON;
+  if (selectedSeason() !== year) { setSelectedSeason(year); const sel = document.getElementById('seasonSelect'); if (sel) sel.value = String(year); }
   setView(LOADER);
   const my = _route;
-  const [menOverride, womenOverride, { events }] = await Promise.all([
-    Rankings.getOverride(year, 'men'),
-    Rankings.getOverride(year, 'women'),
-    Data.load(year)
-  ]);
+  let data;
+  try { data = await Data.load(year, { force: true }); }
+  catch (e) { setView(`<div class="notice text-warn">Couldn't load the league: ${UI.esc(e.message)}</div>`); return; }
   if (my !== _route) return;
+  const { events } = data;
+  const list = data.participants;
+  const perEvent = isPerEvent(data);
 
-  // The database enforces picks deadlines it has been told about: publish them.
+  // The database only enforces deadlines it has been told about: publish them.
   let deadlineNote = '';
-  if (isPerEvent({ season: SEASONS[year] || { format: '' } })) {
+  if (perEvent) {
     try {
       const n = await Deadlines.sync(year, events);
-      deadlineNote = `<div class="notice">🔒 Picks deadlines are published to the database${n ? ` (${n} updated just now)` : ' and up to date'}. Saving picks is refused after them, and picks stay unreadable until them.</div>`;
+      deadlineNote = `<div class="notice">🔒 Picks deadlines are published to the database${n ? ` (${n} updated just now)` : ', all up to date'}. Saving picks is refused after them, and nobody can read others' picks before them. This updates by itself whenever you open this page.</div>`;
     } catch (e) {
-      deadlineNote = `<div class="notice text-warn">⚠ Couldn't publish the picks deadlines: ${UI.esc(e.message)}. Until they are, nobody can save picks.</div>`;
+      deadlineNote = `<div class="notice text-warn">⚠ Couldn't publish the picks deadlines: ${UI.esc(e.message)}</div>`;
     }
     if (my !== _route) return;
   }
 
-  const fmtDate = iso => iso ? new Date(iso).toLocaleString() : 'never';
-
-  const eventCards = events.length === 0
-    ? `<p class="text-dim small">No events yet. Add one below.</p>`
-    : events.map(ev => {
-        const close = Picks.closesAt(ev, events);
-        return `
-          <div class="card admin-ev" id="evcard-${UI.esc(ev.id)}">
-            <div class="admin-ev__head">
-              <span class="admin-ev__name">${UI.esc(ev.name)}</span>
-              ${UI.typeBadge(ev)} ${UI.eventStatusBadge(ev)}
-              <span class="text-dim small">#${ev.order || 0} · ${ev.date || ''}${close ? ` · picks close ${new Date(close).toISOString().slice(0, 16).replace('T', ' ')} UTC${ev.picksCloseAt ? ' (set by hand)' : ''}` : ''}</span>
-            </div>
-            <div class="admin-ev__actions">
-              <button class="btn btn-secondary btn-sm btn-ev-edit" data-id="${UI.esc(ev.id)}">✏️ Edit</button>
-              <button class="btn btn-danger btn-sm btn-ev-delete" data-id="${UI.esc(ev.id)}" data-name="${UI.esc(ev.name)}">✕ Delete</button>
-            </div>
-            <div id="evform-${UI.esc(ev.id)}" hidden></div>
-          </div>`;
-      }).join('');
-
-  const overrideCard = (gender, label, current, placeholder) => `
-    <div class="card section-gap">
-      <h2 class="admin-h2">Override ${label} rankings · ${year}</h2>
-      <p class="text-muted small">
-        Paste a JSON array. Each item: <code>{"rank":1,"name":"…","country":"USA","points":56000}</code>
-        ${current ? `<br><span class="text-warn">⚠ Override active — set ${fmtDate(current.updatedAt)}</span>` : ''}
-      </p>
-      <textarea class="admin-textarea" id="${gender}OverrideInput" placeholder='${placeholder}'>${current ? UI.esc(JSON.stringify(current.data, null, 2)) : ''}</textarea>
-      <div class="admin-ev__actions">
-        <button class="btn btn-primary btn-sm" data-save-override="${gender}">💾 Save ${label} override</button>
-        ${current ? `<button class="btn btn-secondary btn-sm" data-clear-override="${gender}">✕ Clear override</button>` : ''}
+  const rows = list.map(p => `
+    <div class="participant-row" id="prow-${UI.esc(p.id)}">
+      <div class="participant-row__name">${UI.esc(p.name)}</div>
+      <div class="participant-row__meta">${p.hasPin
+        ? '<span class="pill pill--green">🔑 PIN set</span>'
+        : '<span class="pill pill--yellow">No PIN yet</span>'}</div>
+      <div class="participant-row__actions">
+        <button class="btn btn-secondary btn-sm btn-pin-set" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">🔑 ${p.hasPin ? 'New PIN' : 'Set PIN'}</button>
+        ${p.hasPin ? `<button class="btn btn-secondary btn-sm btn-pin-reset" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Reset PIN</button>` : ''}
+        <button class="btn btn-secondary btn-sm btn-rename" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Rename</button>
+        <button class="btn btn-danger btn-sm btn-delete" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}" aria-label="Delete ${UI.esc(p.name)}">✕</button>
       </div>
-    </div>`;
+    </div>`).join('');
+
+  const deadlineRows = perEvent ? Picks.openEvents(events).concat(events.filter(e => !Picks.isOpen(e, events) && e.status !== 'canceled'))
+    .map(ev => {
+      const close = Picks.closesAt(ev, events);
+      return `<tr class="${Picks.isOpen(ev, events) ? '' : 'is-closed'}"><td>${ev.type === 'season' ? '🏆 ' : ''}${UI.esc(evTitle(ev))}</td><td>${close ? fmtClose(close) : 'TBA'}${Picks.isOpen(ev, events) ? '' : ' · closed'}</td></tr>`;
+    }).join('') : '';
 
   setView(`
     <div class="page-header admin-head">
-      <div><h1>Admin · ${year}</h1><p>Manage events and rankings for the ${year} season (switch season in the top bar).</p></div>
+      <div><h1>Admin · ${year}</h1><p>People, their PINs, and the picks deadlines. Everything else (events, results, rankings) updates by itself from worldsurfleague.com.</p></div>
       <button class="btn btn-secondary btn-sm" id="btnLogout">Log out</button>
     </div>
     ${deadlineNote}
-    <div class="notice">Rankings and results update automatically from worldsurfleague.com every 3 hours. Edits here override them for everyone — use them only to correct something. An edited event stops following WSL until it's deleted here.</div>
 
     <div class="card section-gap">
-      <div class="card-head">
-        <h2 class="admin-h2">Events</h2>
-        <button class="btn btn-primary btn-sm" id="btnAddEvent">+ Add Event</button>
+      <h2 class="admin-h2">Participants & PINs</h2>
+      <p class="text-muted small">Set a PIN for someone and tell them privately, or let them set their own from their picks page. Until a name has a PIN, whoever sets one first owns it.</p>
+      <div class="form-row section-gap">
+        <div class="form-group">
+          <input type="text" id="newName" placeholder="Add a participant…" maxlength="40" aria-label="New participant name" />
+        </div>
+        <button class="btn btn-primary" id="btnAdd">Add</button>
       </div>
-      <div id="newEventForm" class="admin-form" hidden></div>
-      <div id="eventList">${eventCards}</div>
+      <div id="participantList">${rows || '<p class="text-dim small">No participants yet.</p>'}</div>
     </div>
 
-    ${overrideCard('men', 'Men', menOverride, '[{"rank":1,"name":"Yago Dora","country":"BRA","points":0}]')}
-    ${overrideCard('women', 'Women', womenOverride, '[{"rank":1,"name":"Molly Picklum","country":"AUS","points":0}]')}
+    ${perEvent ? `
+    <div class="card card--flush section-gap">
+      <div class="card-head card-head--pad"><h2>Picks deadlines</h2><span class="text-dim small">12 hours before each event's first day</span></div>
+      <table class="admin-deadlines"><thead><tr><th>Picks for</th><th>Close (your time)</th></tr></thead><tbody>${deadlineRows}</tbody></table>
+    </div>` : ''}
   `);
 
-  function buildEventForm(existing) {
-    const ev = existing || { name: '', date: '', order: events.length + 1, type: 'competition', completed: false, men: [], women: [] };
-    return `
-      <div class="admin-grid">
-        <div class="form-group"><label for="efName">Event name</label><input type="text" id="efName" value="${UI.esc(ev.name)}" placeholder="e.g. Bells Beach Pro" maxlength="80" /></div>
-        <div class="form-group"><label for="efDate">First day (YYYY-MM-DD)</label><input type="text" id="efDate" value="${UI.esc(ev.date || '')}" placeholder="2027-03-25" inputmode="numeric" /></div>
-        <div class="form-group"><label for="efOrder">Order #</label><input type="number" id="efOrder" value="${ev.order || 1}" min="1" /></div>
-        <div class="form-group"><label for="efType">Type</label>
-          <select id="efType">
-            <option value="competition" ${ev.type === 'competition' ? 'selected' : ''}>Competition</option>
-            <option value="season" ${ev.type === 'season' ? 'selected' : ''}>Season Bonus</option>
-          </select>
-        </div>
-        <div class="form-group admin-grid__wide"><label for="efClose">Picks close (UTC, optional — default 12h before the first day)</label><input type="text" id="efClose" value="${UI.esc(ev.picksCloseAt || '')}" placeholder="2027-03-24T12:00:00Z" /></div>
-      </div>
-      <label class="check"><input type="checkbox" id="efCompleted" ${ev.completed ? 'checked' : ''} /> Completed (results locked in)</label>
-      <div class="form-group">
-        <label for="efMen">Men's results (JSON) — <code>[{"rank":1,"name":"…","country":"BRA"}, …]</code></label>
-        <textarea class="admin-textarea" id="efMen">${ev.men && ev.men.length ? UI.esc(JSON.stringify(ev.men, null, 2)) : ''}</textarea>
-      </div>
-      <div class="form-group">
-        <label for="efWomen">Women's results (JSON)</label>
-        <textarea class="admin-textarea" id="efWomen">${ev.women && ev.women.length ? UI.esc(JSON.stringify(ev.women, null, 2)) : ''}</textarea>
-      </div>`;
-  }
+    const doAdd = async () => {
+      const input = document.getElementById('newName');
+      const name  = input?.value.trim();
+      if (!name) { UI.toast('Please enter a name'); return; }
+      if (list.some(p => p.name.trim().toLowerCase() === name.toLowerCase())) { UI.toast(`"${name}" is already in the league`); return; }
+      input.value = '';
+      try { await Participants.add(name); } catch (e) { UI.toast('❌ ' + e.message); return; }
+      UI.toast(`"${name}" added!`);
+      viewAdmin();
+    };
+    document.getElementById('btnAdd')?.addEventListener('click', doAdd);
+    document.getElementById('newName')?.addEventListener('keydown', e => { if (e.key === 'Enter') doAdd(); });
 
-  // `existing` carries through the fields the form doesn't expose, so an
-  // admin edit doesn't wipe the scraper-supplied WSL status.
-  function readEventForm(existing) {
-    const val = id => document.getElementById(id)?.value.trim() || '';
-    const name = val('efName');
-    const date = val('efDate');
-    const order = parseInt(val('efOrder')) || 1;
-    const type = val('efType') || 'competition';
-    const completed = document.getElementById('efCompleted')?.checked || false;
-    const picksCloseAt = val('efClose');
-    let men = [], women = [];
-    try { men   = JSON.parse(val('efMen')   || '[]'); } catch (e) { throw new Error('Men JSON: ' + e.message); }
-    try { women = JSON.parse(val('efWomen') || '[]'); } catch (e) { throw new Error('Women JSON: ' + e.message); }
-    if (!name) throw new Error('Event name is required');
-    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date must be YYYY-MM-DD');
-    if (picksCloseAt && isNaN(Date.parse(picksCloseAt))) throw new Error('Picks close: not a valid time');
-    const status = existing?.status || (completed ? 'over' : 'upcoming');
-    const out = { name, date, order, type, status, completed, men, women };
-    if (picksCloseAt) out.picksCloseAt = new Date(picksCloseAt).toISOString();
-    return out;
-  }
-
-  function slugify(name) {
-    return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Date.now();
-  }
-
-  const formButtons = (saveId, cancelId) => `
-    <div class="admin-ev__actions">
-      <button class="btn btn-primary btn-sm" id="${saveId}">💾 Save</button>
-      <button class="btn btn-secondary btn-sm" id="${cancelId}">Cancel</button>
-    </div>`;
-
-  document.getElementById('btnAddEvent')?.addEventListener('click', () => {
-    const form = document.getElementById('newEventForm');
-    if (!form.hidden) { form.hidden = true; return; }
-    form.innerHTML = buildEventForm(null) + formButtons('btnSaveNewEvent', 'btnCancelNewEvent');
-    form.hidden = false;
-    document.getElementById('btnCancelNewEvent')?.addEventListener('click', () => { form.hidden = true; });
-    document.getElementById('btnSaveNewEvent')?.addEventListener('click', async () => {
-      try {
-        const data = readEventForm();
-        await Events.save(year, slugify(data.name), data);
-        UI.toast('✅ Event saved');
-        viewAdmin();
-      } catch (e) { UI.toast('❌ ' + e.message); }
-    });
-  });
-
-  document.querySelectorAll('.btn-ev-edit').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const ev = events.find(e => e.id === id);
-      const formEl = document.getElementById('evform-' + id);
-      if (!formEl) return;
-      if (!formEl.hidden) { formEl.hidden = true; return; }
-      formEl.innerHTML = buildEventForm(ev) + formButtons('btnSaveEv', 'btnCancelEv');
-      formEl.hidden = false;
-      formEl.querySelector('#btnCancelEv')?.addEventListener('click', () => { formEl.hidden = true; });
-      formEl.querySelector('#btnSaveEv')?.addEventListener('click', async () => {
-        try {
-          await Events.save(year, id, readEventForm(ev));
-          UI.toast('✅ Event updated');
+    document.querySelectorAll('.btn-rename').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id   = btn.dataset.id;
+        const name = btn.dataset.name;
+        const row  = document.getElementById('prow-' + id);
+        if (!row) return;
+        row.querySelector('.participant-row__name').innerHTML = `
+          <div class="inline-edit-form">
+            <input type="text" id="rename-${UI.esc(id)}" value="${UI.esc(name)}" maxlength="40" aria-label="New name" />
+            <button class="btn btn-success btn-sm" id="saveRename-${UI.esc(id)}">Save</button>
+            <button class="btn btn-secondary btn-sm" id="cancelRename-${UI.esc(id)}">Cancel</button>
+          </div>`;
+        document.getElementById(`rename-${id}`)?.focus();
+        document.getElementById(`saveRename-${id}`)?.addEventListener('click', async () => {
+          const val = document.getElementById(`rename-${id}`)?.value.trim();
+          if (!val) return;
+          await Participants.update(id, val);
+          UI.toast(`Renamed to "${val}"`);
           viewAdmin();
-        } catch (e) { UI.toast('❌ ' + e.message); }
+        });
+        document.getElementById(`cancelRename-${id}`)?.addEventListener('click', () => {
+          row.querySelector('.participant-row__name').textContent = name;
+        });
+        document.getElementById(`rename-${id}`)?.addEventListener('keydown', e => {
+          if (e.key === 'Enter') document.getElementById(`saveRename-${id}`)?.click();
+        });
       });
     });
-  });
 
-  document.querySelectorAll('.btn-ev-delete').forEach(btn => {
-    btn.addEventListener('click', () => {
-      UI.confirm('Delete event edit', `Remove the admin edit of "${btn.dataset.name}"? If WSL lists the event, the scraped version comes back.`, async () => {
-        await Events.remove(btn.dataset.id);
-        UI.toast('Event edit deleted');
+    document.querySelectorAll('.btn-pin-set').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const p = list.find(x => x.id === btn.dataset.id);
+        const pin = await UI.pinDialog({
+          title: `Set ${p.name}'s PIN`,
+          message: `Choose a 4-digit PIN for ${p.name}, then tell them privately.${p.hasPin ? ' Their current PIN stops working.' : ''}`,
+          confirm: true,
+          check: async (a, b) => {
+            if (a !== b) return "The two PINs don't match";
+            try { await Pins.setFor(p, a); return null; } catch (e) { return e.message; }
+          }
+        });
+        if (pin === null) return;
+        Data.invalidate();
+        UI.toast(`🔑 ${p.name}'s PIN is set`);
         viewAdmin();
       });
     });
-  });
+
+    document.querySelectorAll('.btn-pin-reset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        UI.confirm('Reset PIN', `${btn.dataset.name}'s PIN stops working. They (or you, with Set PIN) choose a new one.`, async () => {
+          try { await Pins.reset(list.find(p => p.id === btn.dataset.id)); } catch (e) { UI.toast('❌ ' + e.message); return; }
+          Data.invalidate();
+          UI.toast(`${btn.dataset.name}'s PIN was reset`);
+          viewAdmin();
+        }, { confirmLabel: 'Reset' });
+      });
+    });
+
+    document.querySelectorAll('.btn-delete').forEach(btn => {
+      btn.addEventListener('click', () => {
+        UI.confirm('Delete participant', `Remove "${btn.dataset.name}" and every pick they made, in every season?`, async () => {
+          await Participants.delete(btn.dataset.id);
+          UI.toast(`"${btn.dataset.name}" removed`);
+          viewAdmin();
+        }, { confirmLabel: 'Delete', typeToConfirm: btn.dataset.name });
+      });
+    });
 
   document.getElementById('btnLogout')?.addEventListener('click', async () => {
     await Pins.adminSignOut().catch(() => {});
     Storage.clearAdmin();
     UI.toast('Logged out of admin');
     Router.navigate('/');
-  });
-
-  document.querySelectorAll('[data-save-override]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const g = btn.dataset.saveOverride;
-      try {
-        const data = JSON.parse(document.getElementById(`${g}OverrideInput`).value.trim());
-        if (!Array.isArray(data)) throw new Error('Must be an array');
-        await Rankings.setOverride(year, g, data);
-        UI.toast(`✅ ${g} override saved (${data.length} entries)`);
-        viewAdmin();
-      } catch (e) { UI.toast('❌ Invalid JSON: ' + e.message); }
-    });
-  });
-
-  document.querySelectorAll('[data-clear-override]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      await Rankings.clearOverride(year, btn.dataset.clearOverride);
-      UI.toast('Override cleared');
-      viewAdmin();
-    });
   });
 }
 
