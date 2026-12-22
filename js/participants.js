@@ -2,7 +2,9 @@
    participants.js — Participants & predictions.
    Reads come from data.js (fast REST + cache); writes load the
    Firebase SDK on demand, so pages that only show data never pay for it.
-   Collections: "participants", "predictions"
+   Collections: "participants", "predictions", "picked"
+   Adding, renaming and removing people is the admin's (adminDb); saving
+   picks is the participant's own session (db). firestore.rules enforces both.
    ============================================================ */
 import { Data } from './data.js';
 import { Picks } from './picks.js';
@@ -16,7 +18,7 @@ export const Participants = {
   async add(name) {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    const { db, doc, setDoc } = await fb();
+    const { adminDb: db, doc, setDoc } = await fb();
     const id = Date.now().toString();
     const p = { id, name: trimmed, createdAt: new Date().toISOString() };
     await setDoc(doc(db, 'participants', id), p);
@@ -27,16 +29,18 @@ export const Participants = {
   async update(id, name) {
     const trimmed = name.trim();
     if (!trimmed) return;
-    const { db, doc, setDoc } = await fb();
+    const { adminDb: db, doc, setDoc } = await fb();
     await setDoc(doc(db, 'participants', id), { name: trimmed }, { merge: true });
     Data.invalidate();
   },
 
   /** Removes the participant and every pick they ever made (all seasons). */
   async delete(id) {
-    const { db, doc, deleteDoc, collection, getDocs, query, where } = await fb();
-    const perEvent = await getDocs(query(collection(db, 'predictions'), where('participantId', '==', id)));
-    await Promise.all(perEvent.docs.map(d => deleteDoc(d.ref)));
+    const { adminDb: db, doc, deleteDoc, collection, getDocs, query, where } = await fb();
+    for (const coll of ['predictions', 'picked']) {
+      const docs = await getDocs(query(collection(db, coll), where('participantId', '==', id)));
+      await Promise.all(docs.docs.map(d => deleteDoc(d.ref)));
+    }
     await deleteDoc(doc(db, 'predictions', id));
     await deleteDoc(doc(db, 'participants', id));
     Data.invalidate();
@@ -48,12 +52,30 @@ export const Participants = {
    * saved after the deadline are ignored by scoring whatever the browser says.
    */
   async saveEventPicks(year, eventId, participantId, men, women) {
-    const { db, doc, getDoc, setDoc, serverTimestamp } = await fb();
-    const ref = doc(db, 'predictions', Picks.docId(year, eventId, participantId));
+    const { db, doc, getDoc, writeBatch, serverTimestamp } = await fb();
+    const id = Picks.docId(year, eventId, participantId);
+    const ref = doc(db, 'predictions', id);
     const snap = await getDoc(ref);
     const createdAt = snap.exists() && snap.data().createdAt ? snap.data().createdAt : new Date().toISOString();
-    await setDoc(ref, { season: year, eventId, participantId, men, women, createdAt, updatedAt: serverTimestamp() });
+    // The picks stay private until the deadline; "picked" (no names in it) is
+    // public, so everyone sees who has picked.
+    const batch = writeBatch(db);
+    batch.set(ref, { season: year, eventId, participantId, men, women, createdAt, updatedAt: serverTimestamp() });
+    batch.set(doc(db, 'picked', id), { season: year, eventId, participantId, updatedAt: serverTimestamp() });
+    try {
+      await batch.commit();
+    } catch (e) {
+      if (String(e?.code).includes('permission-denied')) throw new Error('Not saved: picks have closed, or your PIN session ended. Reload and try again.');
+      throw e;
+    }
     Data.invalidate();
+  },
+
+  /** This participant's own saved picks for an event (their session can read them before the deadline). */
+  async ownEventPicks(year, eventId, participantId) {
+    const { db, doc, getDoc } = await fb();
+    const snap = await getDoc(doc(db, 'predictions', Picks.docId(year, eventId, participantId)));
+    return snap.exists() ? snap.data() : null;
   },
 
   // 'classic' seasons (2026): one set of picks, editable for an hour.

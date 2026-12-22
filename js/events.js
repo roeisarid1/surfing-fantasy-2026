@@ -17,13 +17,13 @@ const fb = () => import('./firebase.js');
 export const Events = {
   /** `season` tags the edit, so it only ever applies to that season's calendar. */
   async save(year, id, data) {
-    const { db, doc, setDoc } = await fb();
+    const { adminDb: db, doc, setDoc } = await fb();
     await setDoc(doc(db, 'events', id), { ...data, season: year });
     Data.invalidate();
   },
 
   async remove(id) {
-    const { db, doc, deleteDoc } = await fb();
+    const { adminDb: db, doc, deleteDoc } = await fb();
     await deleteDoc(doc(db, 'events', id));
     Data.invalidate();
   }

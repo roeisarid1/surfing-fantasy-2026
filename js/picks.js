@@ -91,9 +91,10 @@ export const Picks = {
     const events = snap.events;
     const comps = this.competitions(events);
     const bonus = events.find(e => e.id === SEASON_BONUS_ID);
+    // Hidden entries (picks not readable yet) never count.
     const own = (pid, ev) => {
       const d = byEvent[ev.id]?.[pid];
-      return this.inTime(d, ev, events) ? d : null;
+      return d && Array.isArray(d.men) && this.inTime(d, ev, events) ? d : null;
     };
 
     return (pid, event) => {

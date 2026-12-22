@@ -7,12 +7,12 @@
    Everything else (Firestore, Google Fonts, the Firebase SDK) goes
    straight to the network: data.js keeps its own saved snapshot.
    ============================================================ */
-const CACHE = 'sfl-v2';
+const CACHE = 'sfl-v3';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/data.js', 'js/scoring.js', 'js/pins.js', 'js/ui.js', 'js/chart.js',
   'js/router.js', 'js/participants.js', 'js/rankings.js', 'js/events.js', 'js/storage.js',
-  'js/seasons.js', 'js/picks.js', 'icons/icon-192.png', 'icons/icon.svg'
+  'js/seasons.js', 'js/picks.js', 'js/deadlines.js', 'icons/icon-192.png', 'icons/icon.svg'
 ];
 
 self.addEventListener('install', e => {

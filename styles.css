@@ -1029,3 +1029,14 @@ code { background: var(--bg); padding: 2px 6px; border-radius: 4px; font-size: .
 @media (min-width: 1700px) {
   .events-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* ---------- PIN status under a participant's picks ---------- */
+.hub-pin {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  margin-bottom: 16px; padding: 14px 16px; background: var(--card);
+  border: 1px solid var(--border); border-radius: var(--radius); font-size: 14px;
+}
+.hub-pin:empty { display: none; }
+.hub-pin__text { flex: 1 1 260px; color: var(--text-muted); }
+.hub-pin__text strong { color: var(--sand); }
+.hub-pin__actions { display: flex; gap: 8px; flex-wrap: wrap; }

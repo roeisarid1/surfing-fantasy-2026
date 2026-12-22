@@ -1,0 +1,99 @@
+rules_version = '2';
+
+// Fantasy Surf League — who may read and write what.
+// Paste into Firebase console → Firestore Database → Rules → Publish.
+//
+// Accounts (Firebase Auth, Email/Password):
+//   admin:        admin@sfl.example.com   (created by hand in the console)
+//   participant:  p<participantId>-<pinVersion>@players.sfl.example.com
+//                 created by the app when a PIN is set; pinVersion lives on
+//                 the participant doc, and the admin bumps it to reset a PIN.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.email == 'admin@sfl.example.com'; }
+
+    function participantDoc(pid) {
+      return get(/databases/$(database)/documents/participants/$(pid)).data;
+    }
+    // The signed-in account is this participant's current PIN account.
+    function isPlayer(pid) {
+      return signedIn()
+        && request.auth.token.email ==
+           'p' + pid + '-' + string(participantDoc(pid).get('pinVersion', 0)) + '@players.sfl.example.com';
+    }
+
+    function deadlinePath(season, eventId) {
+      return /databases/$(database)/documents/deadlines/$(string(season) + '__' + eventId);
+    }
+    // Picks close at the deadline the admin published (deadlines/<year>__<eventId>).
+    // No deadline published yet → treated as closed for writes and still hidden for reads.
+    function beforeDeadline(season, eventId) {
+      return exists(deadlinePath(season, eventId)) && request.time < get(deadlinePath(season, eventId)).data.closesAt;
+    }
+    function afterDeadline(season, eventId) {
+      return exists(deadlinePath(season, eventId)) && request.time >= get(deadlinePath(season, eventId)).data.closesAt;
+    }
+
+    function pickId(d) { return string(d.season) + '__' + d.eventId + '__' + d.participantId; }
+
+    // ---- People: everyone sees the names; only the admin adds or edits them.
+    //      A participant may only mark their own PIN as set.
+    match /participants/{pid} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isPlayer(pid)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasPin'])
+            && request.resource.data.hasPin == true);
+    }
+
+    // ---- Picks. Per-event docs (2027 on): <year>__<eventId>__<participantId>.
+    //      Read: the owner any time; everyone else only once picks have closed.
+    //      Write: only the owner, only before the deadline, stamped with the server time.
+    //      2026 docs (no "season" field) are read-only history.
+    match /predictions/{id} {
+      allow get: if resource == null
+        || !('season' in resource.data)
+        || isAdmin()
+        || isPlayer(resource.data.participantId)
+        || afterDeadline(resource.data.season, resource.data.eventId);
+      allow list: if isAdmin();
+      allow create, update: if isPlayer(request.resource.data.participantId)
+        && id == pickId(request.resource.data)
+        && request.resource.data.keys().hasOnly(['season', 'eventId', 'participantId', 'men', 'women', 'createdAt', 'updatedAt'])
+        && request.resource.data.season is int
+        && request.resource.data.men is list && request.resource.data.men.size() == 5
+        && request.resource.data.women is list && request.resource.data.women.size() == 3
+        && request.resource.data.updatedAt == request.time
+        && beforeDeadline(request.resource.data.season, request.resource.data.eventId);
+      allow delete: if isAdmin();
+    }
+
+    // ---- "Has picked" markers (no names in them): public, so everyone sees who picked.
+    match /picked/{id} {
+      allow read: if true;
+      allow create, update: if isPlayer(request.resource.data.participantId)
+        && id == pickId(request.resource.data)
+        && request.resource.data.keys().hasOnly(['season', 'eventId', 'participantId', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && beforeDeadline(request.resource.data.season, request.resource.data.eventId);
+      allow delete: if isAdmin();
+    }
+
+    // ---- Deadlines, event edits, rankings overrides: public to read, admin to write.
+    match /deadlines/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /events/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /overrides/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}

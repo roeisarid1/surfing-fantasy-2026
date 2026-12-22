@@ -1,95 +1,194 @@
 /* ============================================================
-   pins.js — A personal 4-digit PIN per participant, so nobody
-   saves picks in someone else's name.
+   pins.js — Who is who: a personal 4-digit PIN per participant,
+   and the admin's password. Both are real Firebase Auth sign-ins,
+   so the database rules (firestore.rules) can check them: nobody
+   saves picks in someone else's name or sees picks before they
+   close, not even from the browser's developer tools.
 
-   The PIN is never stored: the participant doc keeps a SHA-256 hash
-   of it (salted with the participant id) in `pinHash`. The first save
-   sets the PIN; every save after that asks for it, except on a device
-   where it was already entered (kept in localStorage). An admin can
-   reset it, and the next save sets a new one.
+   A participant's account is  p<id>-<pinVersion>@players.<domain>
+   with the password  sfl-<PIN>-<id>. No email is ever sent: the
+   address is just a name for the account. Resetting a PIN (admin)
+   bumps pinVersion, which points the participant at a new, empty
+   account; the next PIN set creates it.
 
-   This stops friends picking for each other through the app. It is not
-   real security: the database rules are what would stop someone writing
-   to Firestore directly.
+   Sessions persist on the device (Firebase keeps them), so a PIN is
+   asked once per device, not on every save.
    ============================================================ */
 import { UI } from './ui.js';
 
 const fb = () => import('./firebase.js');
-const deviceKey = pid => 'sfl:pin:' + pid;
 
-export async function hashPin(pid, pin) {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`sfl-pin:${pid}:${pin}`));
-  return Array.from(new Uint8Array(bytes)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
+export const DOMAIN = 'sfl.example.com';
+export const ADMIN_EMAIL = `admin@${DOMAIN}`;
+export const playerEmail = (pid, version = 0) => `p${pid}-${version || 0}@players.${DOMAIN}`;
+export const playerPassword = (pid, pin) => `sfl-${pin}-${pid}`;
 export const validPin = pin => /^\d{4}$/.test(pin);
 
-const ME_KEY = 'sfl:me';
-const remember = (pid, hash) => {
-  try { localStorage.setItem(deviceKey(pid), hash); localStorage.setItem(ME_KEY, pid); } catch { /* private mode */ }
-};
-const remembered = pid => { try { return localStorage.getItem(deviceKey(pid)); } catch { return null; } };
+/** The participant id an account belongs to, or null. */
+export function pidOf(email) {
+  const m = /^p(.+)-\d+@players\./.exec(email || '');
+  return m ? m[1] : null;
+}
 
-/** Who uses this device: the last participant whose PIN was set or entered here. */
+const ME_KEY = 'sfl:me';
+const setMe = pid => { try { pid ? localStorage.setItem(ME_KEY, pid) : localStorage.removeItem(ME_KEY); } catch { /* private mode */ } };
+
+/** Who uses this device — a hint for the dashboard; the real check is the session. */
 export const Me = {
   id() { try { return localStorage.getItem(ME_KEY); } catch { return null; } },
-  clear() { try { localStorage.removeItem(ME_KEY); } catch { /* private mode */ } }
+  async clear() {
+    setMe(null);
+    const { auth, signOut } = await fb();
+    await signOut(auth);
+  }
 };
 
+function authError(e) {
+  const code = e?.code || '';
+  if (code.includes('too-many-requests')) return 'Too many tries. Wait a few minutes and try again.';
+  if (code.includes('network')) return 'No connection. Try again.';
+  if (code.includes('operation-not-allowed') || code.includes('configuration-not-found')) return 'PINs are not switched on yet. Ask the admin.';
+  return null;
+}
+
+/** The participant doc straight from the database (pinVersion, hasPin). */
+async function freshParticipant(pid) {
+  const { db, doc, getDoc } = await fb();
+  const snap = await getDoc(doc(db, 'participants', pid));
+  return snap.exists() ? { id: pid, ...snap.data() } : null;
+}
+
 export const Pins = {
-  /**
-   * This device has the participant's current PIN (it was set or typed here,
-   * and not reset since). `participant` comes from the snapshot, with pinHash.
-   */
-  isMine(participant) {
-    return !!participant?.pinHash && remembered(participant.id) === participant.pinHash;
-  },
-
-  /** The stored hash, read fresh from Firestore (never from the cached snapshot). */
-  async storedHash(pid) {
-    const { db, doc, getDoc } = await fb();
-    const snap = await getDoc(doc(db, 'participants', pid));
-    return snap.exists() ? snap.data().pinHash || null : null;
-  },
-
-  async reset(pid) {
-    const { db, doc, setDoc } = await fb();
-    await setDoc(doc(db, 'participants', pid), { pinHash: null }, { merge: true });
+  /** Signed in on this device as this participant (their current PIN)? */
+  async isSignedInAs(participant) {
+    const { auth } = await fb();
+    await auth.authStateReady();
+    const u = auth.currentUser;
+    return !!u && u.email === playerEmail(participant.id, participant.pinVersion);
   },
 
   /**
-   * Resolves true once this person may save picks for `pid`: they set a PIN
-   * (first time), typed the right one, or entered it on this device before.
+   * Resolves true once this device may act for the participant: they set a PIN
+   * (first time), typed the right one, or are already signed in here.
    * Resolves false if they cancel.
    */
-  async unlock(pid, name) {
-    const stored = await this.storedHash(pid);
+  async unlock(participantOrId, name) {
+    const pid = typeof participantOrId === 'string' ? participantOrId : participantOrId.id;
+    const p = await freshParticipant(pid);
+    if (!p) throw new Error('Participant not found');
+    if (await this.isSignedInAs(p)) { setMe(pid); return true; }
 
-    if (!stored) {
+    const { auth, db, doc, setDoc, signInWithEmailAndPassword, createUserWithEmailAndPassword } = await fb();
+    const email = playerEmail(pid, p.pinVersion);
+    const who = name || p.name;
+
+    if (!p.hasPin) {
       const pin = await UI.pinDialog({
         title: 'Choose your PIN',
-        message: `Pick a 4-digit PIN for ${name}. You'll need it to change your picks, so nobody else can pick for you.`,
+        message: `Pick a 4-digit PIN for ${who}. From now on it's needed to make or see ${who}'s picks before they close, so nobody can pick for you.`,
         confirm: true,
-        check: async (a, b) => (!validPin(a) ? 'The PIN is 4 digits' : a !== b ? "The two PINs don't match" : null)
+        check: async (a, b) => {
+          if (!validPin(a)) return 'The PIN is 4 digits';
+          if (a !== b) return "The two PINs don't match";
+          try {
+            await createUserWithEmailAndPassword(auth, email, playerPassword(pid, a));
+          } catch (e) {
+            if (!String(e?.code).includes('email-already-in-use')) return authError(e) || "Couldn't set the PIN. Try again.";
+            // The account exists (an earlier attempt stopped half way): the same PIN signs in.
+            try { await signInWithEmailAndPassword(auth, email, playerPassword(pid, a)); }
+            catch (e2) { return authError(e2) || 'This name already has a PIN. Ask the admin to reset it.'; }
+          }
+          return null;
+        }
       });
       if (pin === null) return false;
-      const hash = await hashPin(pid, pin);
-      const { db, doc, setDoc } = await fb();
-      await setDoc(doc(db, 'participants', pid), { pinHash: hash }, { merge: true });
-      remember(pid, hash);
+      await setDoc(doc(db, 'participants', pid), { hasPin: true }, { merge: true });
+      setMe(pid);
       UI.toast('🔑 PIN set');
       return true;
     }
 
-    if (remembered(pid) === stored) { remember(pid, stored); return true; }
-
     const pin = await UI.pinDialog({
-      title: `${name}'s PIN`,
-      message: 'Enter your 4-digit PIN to save these picks. Forgot it? Ask the admin to reset it.',
-      check: async a => (await hashPin(pid, a)) === stored ? null : 'Wrong PIN'
+      title: `${who}'s PIN`,
+      message: 'Enter your 4-digit PIN. Forgot it? Ask the admin to reset it.',
+      check: async a => {
+        if (!validPin(a)) return 'The PIN is 4 digits';
+        try { await signInWithEmailAndPassword(auth, email, playerPassword(pid, a)); return null; }
+        catch (e) { return authError(e) || 'Wrong PIN'; }
+      }
     });
     if (pin === null) return false;
-    remember(pid, stored);
+    setMe(pid);
     return true;
+  },
+
+  /** The signed-in participant picks a new PIN. */
+  async change(participant) {
+    if (!(await this.isSignedInAs(participant))) throw new Error('Enter your PIN first');
+    const { auth, updatePassword } = await fb();
+    const pin = await UI.pinDialog({
+      title: 'Change your PIN',
+      message: 'Pick a new 4-digit PIN.',
+      confirm: true,
+      check: async (a, b) => {
+        if (!validPin(a)) return 'The PIN is 4 digits';
+        if (a !== b) return "The two PINs don't match";
+        try { await updatePassword(auth.currentUser, playerPassword(participant.id, a)); return null; }
+        catch (e) {
+          if (String(e?.code).includes('requires-recent-login')) return 'For safety, sign in again: tap "Not you?" on the home page, then enter your current PIN.';
+          return authError(e) || "Couldn't change the PIN. Try again.";
+        }
+      }
+    });
+    if (pin !== null) UI.toast('🔑 PIN changed');
+  },
+
+  /* ---------- Admin ---------- */
+
+  /** Admin: forget the PIN. The participant (or the admin) sets a new one. */
+  async reset(participant) {
+    const { adminDb, doc, setDoc } = await fb();
+    await setDoc(doc(adminDb, 'participants', participant.id),
+      { pinVersion: (participant.pinVersion || 0) + 1, hasPin: false }, { merge: true });
+  },
+
+  /** Admin: set a participant's PIN for them (then tell them privately). */
+  async setFor(participant, pin) {
+    if (!validPin(pin)) throw new Error('The PIN is 4 digits');
+    const { adminDb, doc, setDoc, scratchAuth, createUserWithEmailAndPassword, signOut } = await fb();
+    let version = participant.pinVersion || 0;
+    // An existing PIN can't be overwritten from here: start a fresh account.
+    if (participant.hasPin) version += 1;
+    const tmp = scratchAuth();
+    try {
+      try {
+        await createUserWithEmailAndPassword(tmp, playerEmail(participant.id, version), playerPassword(participant.id, pin));
+      } catch (e) {
+        if (!String(e?.code).includes('email-already-in-use')) throw new Error(authError(e) || e.message);
+        version += 1;   // left over from an earlier attempt: skip it
+        await createUserWithEmailAndPassword(tmp, playerEmail(participant.id, version), playerPassword(participant.id, pin));
+      }
+    } finally {
+      signOut(tmp).catch(() => {});
+    }
+    await setDoc(doc(adminDb, 'participants', participant.id), { pinVersion: version, hasPin: true }, { merge: true });
+  },
+
+  async adminSignedIn() {
+    const { adminAuth } = await fb();
+    await adminAuth.authStateReady();
+    return adminAuth.currentUser?.email === ADMIN_EMAIL;
+  },
+
+  /** Admin sign-in; resolves with an error message, or null when signed in. */
+  async adminSignIn(password) {
+    const { adminAuth, signInWithEmailAndPassword } = await fb();
+    try { await signInWithEmailAndPassword(adminAuth, ADMIN_EMAIL, password); return null; }
+    catch (e) { return authError(e) || 'Incorrect password'; }
+  },
+
+  async adminSignOut() {
+    const { adminAuth, signOut } = await fb();
+    await signOut(adminAuth);
   }
 };

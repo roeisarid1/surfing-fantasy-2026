@@ -11,13 +11,13 @@ const fb = () => import('./firebase.js');
 export const Rankings = {
 
   async setOverride(year, gender, data) {
-    const { db, doc, setDoc } = await fb();
+    const { adminDb: db, doc, setDoc } = await fb();
     await setDoc(doc(db, 'overrides', overrideId(year, gender)), { updatedAt: new Date().toISOString(), data });
     Data.invalidate();
   },
 
   async clearOverride(year, gender) {
-    const { db, doc, deleteDoc } = await fb();
+    const { adminDb: db, doc, deleteDoc } = await fb();
     await deleteDoc(doc(db, 'overrides', overrideId(year, gender)));
     Data.invalidate();
   },

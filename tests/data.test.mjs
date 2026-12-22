@@ -43,17 +43,26 @@ test('sameData ignores fetch time', () => {
   assert.equal(sameData(a, { ...a, events: [{ id: 'x' }] }), false);
 });
 
-test('predictions split: 2026 docs by participant, later seasons by event', () => {
-  const { splitPredictions } = _internal;
-  const docs = [
-    { id: 'p1', men: ['A'], women: [] },
-    { id: '2027__e1__p1', season: 2027, eventId: 'e1', participantId: 'p1', men: ['B'], women: [] },
-    { id: '2028__e1__p1', season: 2028, eventId: 'e1', participantId: 'p1', men: ['C'], women: [] }
+test('picks are read only for closed events; open ones stay hidden markers', async () => {
+  const { revealPicks } = _internal;
+  const events = [
+    { id: 'done', type: 'competition', order: 1, date: '2020-01-01', status: 'over', completed: true },
+    { id: 'next', type: 'competition', order: 2, date: '2999-01-01', status: 'upcoming' }
   ];
-  assert.deepEqual(Object.keys(splitPredictions(docs, 2026).legacy), ['p1']);
-  const s27 = splitPredictions(docs, 2027);
-  assert.deepEqual(s27.legacy, {});
-  assert.deepEqual(s27.picks.e1.p1.men, ['B']);
+  const markers = [
+    { id: '2027__done__p1', season: 2027, eventId: 'done', participantId: 'p1', updatedAt: '2019-12-01T00:00:00Z' },
+    { id: '2027__next__p1', season: 2027, eventId: 'next', participantId: 'p1', updatedAt: '2026-12-01T00:00:00Z' },
+    { id: '2028__next__p1', season: 2028, eventId: 'next', participantId: 'p1' }
+  ];
+  const asked = [];
+  const getDoc = async id => { asked.push(id); return { id, men: ['A', 'B', 'C', 'D', 'E'], women: ['F', 'G', 'H'], updatedAt: '2019-12-01T00:00:00Z' }; };
+  const picks = await revealPicks(2027, markers, events, getDoc);
+  assert.deepEqual(asked, ['2027__done__p1']);              // never asks for open picks
+  assert.equal(picks.done.p1.hidden, false);
+  assert.deepEqual(picks.done.p1.men, ['A', 'B', 'C', 'D', 'E']);
+  assert.equal(picks.next.p1.hidden, true);
+  assert.equal(picks.next.p1.men, undefined);
+  assert.equal(Object.keys(picks).length, 2);              // 2028 marker ignored
 });
 
 test('event edits and rankings overrides only apply to their own season', () => {

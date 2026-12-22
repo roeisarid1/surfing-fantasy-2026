@@ -13,6 +13,7 @@ import { UI }           from './ui.js';
 import { renderSeasonRace, shortEventName, SERIES_COLORS } from './chart.js';
 import { Picks }        from './picks.js';
 import { Pins, Me }     from './pins.js';
+import { Deadlines }    from './deadlines.js';
 import { SEASONS, SEASON_YEARS, CURRENT_SEASON, selectedSeason, setSelectedSeason, dataPath } from './seasons.js';
 
 // Expose Scoring to UI helpers
@@ -438,11 +439,14 @@ function viewParticipants() {
       return `
         <div class="participant-row" id="prow-${UI.esc(p.id)}">
           <div class="participant-row__name">${UI.esc(p.name)}</div>
-          <div class="participant-row__meta">${statusPill}</div>
+          <div class="participant-row__meta">${statusPill}${perEvent ? (p.hasPin
+            ? ' <span class="pill pill--gray" title="This name is protected by a PIN">🔑</span>'
+            : ' <span class="pill pill--yellow" title="Whoever sets a PIN first owns this name">No PIN yet</span>') : ''}</div>
           <div class="participant-row__actions">
             <a href="#/predictions/${UI.esc(p.id)}" class="btn btn-primary btn-sm">${action}</a>
             ${isAdmin ? `<button class="btn btn-secondary btn-sm btn-rename" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Rename</button>` : ''}
-            ${isAdmin && perEvent ? `<button class="btn btn-secondary btn-sm btn-pin-reset" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}"${p.pinHash ? '' : ' disabled title="No PIN set yet"'}>🔑 Reset PIN</button>` : ''}
+            ${isAdmin && perEvent ? `<button class="btn btn-secondary btn-sm btn-pin-set" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">🔑 Set PIN</button>` : ''}
+            ${isAdmin && perEvent && p.hasPin ? `<button class="btn btn-secondary btn-sm btn-pin-reset" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Reset PIN</button>` : ''}
             ${isAdmin ? `<button class="btn btn-danger btn-sm btn-delete" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}" aria-label="Delete ${UI.esc(p.name)}">✕</button>` : ''}
           </div>
         </div>`;
@@ -453,6 +457,7 @@ function viewParticipants() {
         <h1>Participants</h1>
         <p>${perEvent ? 'Everyone in the league and where their picks stand.' : 'Manage league members and their pick submissions.'}</p>
       </div>
+      ${isAdmin ? `
       <div class="card section-gap">
         <h3 class="card-label">Add participant</h3>
         <div class="form-row">
@@ -461,12 +466,13 @@ function viewParticipants() {
           </div>
           <button class="btn btn-primary" id="btnAdd">Add</button>
         </div>
-      </div>
+      </div>` : ''}
+      ${perEvent && list.some(p => !p.hasPin) ? `<p class="hint">🔑 Names marked <strong>No PIN yet</strong> aren't protected: open your name and tap <strong>Set my PIN</strong>, so nobody else can pick for you.</p>` : ''}
       ${list.length === 0
         ? `<div class="empty-state">
             <div class="empty-state__icon">👥</div>
             <div class="empty-state__title">No participants yet</div>
-            <div class="empty-state__desc">Add the first league member above.</div>
+            <div class="empty-state__desc">${isAdmin ? 'Add the first league member above.' : 'The admin adds league members.'}</div>
            </div>`
         : `<div id="participantList">${rows}</div>`}
     `);
@@ -477,7 +483,7 @@ function viewParticipants() {
       if (!name) { UI.toast('Please enter a name'); return; }
       if (list.some(p => p.name.trim().toLowerCase() === name.toLowerCase())) { UI.toast(`"${name}" is already in the league`); return; }
       input.value = '';
-      await Participants.add(name);
+      try { await Participants.add(name); } catch (e) { UI.toast('❌ ' + e.message); return; }
       UI.toast(`"${name}" added!`);
       refreshView();
     };
@@ -513,10 +519,29 @@ function viewParticipants() {
       });
     });
 
+    document.querySelectorAll('.btn-pin-set').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const p = list.find(x => x.id === btn.dataset.id);
+        const pin = await UI.pinDialog({
+          title: `Set ${p.name}'s PIN`,
+          message: `Choose a 4-digit PIN for ${p.name}, then tell them privately.${p.hasPin ? ' Their current PIN stops working.' : ''}`,
+          confirm: true,
+          check: async (a, b) => {
+            if (a !== b) return "The two PINs don't match";
+            try { await Pins.setFor(p, a); return null; } catch (e) { return e.message; }
+          }
+        });
+        if (pin === null) return;
+        Data.invalidate();
+        UI.toast(`🔑 ${p.name}'s PIN is set`);
+        refreshView();
+      });
+    });
+
     document.querySelectorAll('.btn-pin-reset').forEach(btn => {
       btn.addEventListener('click', () => {
-        UI.confirm('Reset PIN', `${btn.dataset.name} will choose a new PIN the next time they save picks.`, async () => {
-          await Pins.reset(btn.dataset.id);
+        UI.confirm('Reset PIN', `${btn.dataset.name}'s PIN stops working. They (or you, with Set PIN) choose a new one.`, async () => {
+          try { await Pins.reset(list.find(p => p.id === btn.dataset.id)); } catch (e) { UI.toast('❌ ' + e.message); return; }
           Data.invalidate();
           UI.toast(`${btn.dataset.name}'s PIN was reset`);
           refreshView();
@@ -800,8 +825,45 @@ function renderPicksHub(id, data) {
       <h1 class="picks-top__title">${UI.esc(participant.name)}'s picks · ${data.year}</h1>
     </div>
     <p class="hint">Season picks are scored once, against the final world rankings. Every event gets its own picks, which close 12 hours before the event window opens and stay hidden from the others until then.${data.season.carryOver ? ' Miss one and your previous picks count.' : ''}</p>
+    ${isPerEvent(data) && data.year === CURRENT_SEASON ? '<div class="hub-pin" id="hubPin"></div>' : ''}
     <div class="hub">${rows}</div>
   `);
+  if (isPerEvent(data) && data.year === CURRENT_SEASON) mountHubPin(participant);
+}
+
+/** Under a participant's picks: their PIN — set it, enter it, change it. */
+async function mountHubPin(participant) {
+  const my = _route;
+  const host = () => document.getElementById('hubPin');
+  const name = UI.esc(participant.name);
+  const unlock = async () => {
+    try { if (await Pins.unlock(participant)) { Data.invalidate(); refreshView(); } } catch (e) { UI.toast('❌ ' + e.message); }
+  };
+  if (!participant.hasPin) {
+    host().innerHTML = `
+      <div class="hub-pin__text"><strong>🔓 ${name} has no PIN yet.</strong> Until one is set, anyone can pick under this name.</div>
+      <button type="button" class="btn btn-primary btn-sm" id="pinAct">🔑 Set my PIN</button>`;
+    document.getElementById('pinAct').addEventListener('click', unlock);
+    return;
+  }
+  let mine = false;
+  try { mine = await Pins.isSignedInAs(participant); } catch { /* offline */ }
+  if (my !== _route || !host()) return;
+  if (mine) {
+    host().innerHTML = `
+      <div class="hub-pin__text"><strong>🔑 You're signed in as ${name} on this device.</strong> Your picks are visible to you; to everyone else only after they close.</div>
+      <span class="hub-pin__actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="pinChange">Change PIN</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="pinOut">Sign out</button>
+      </span>`;
+    document.getElementById('pinChange').addEventListener('click', () => Pins.change(participant).catch(e => UI.toast('❌ ' + e.message)));
+    document.getElementById('pinOut').addEventListener('click', async () => { await Me.clear(); UI.toast('Signed out'); refreshView(); });
+  } else {
+    host().innerHTML = `
+      <div class="hub-pin__text"><strong>🔑 ${name}'s picks are protected by a PIN.</strong></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pinAct">It's me — enter PIN</button>`;
+    document.getElementById('pinAct').addEventListener('click', unlock);
+  }
 }
 
 function viewEventPicks(id, eid) {
@@ -810,14 +872,14 @@ function viewEventPicks(id, eid) {
   showData(async data => renderEventPicks(id, eid, data, await pool), { fresh: true });
 }
 
-function renderEventPicks(id, eid, data, pools) {
+async function renderEventPicks(id, eid, data, pools) {
   if (!isPerEvent(data)) { Router.navigate('/predictions/' + id); return; }
   const participant = data.participants.find(p => p.id === id);
   const ev = data.events.find(e => e.id === eid);
   if (!participant || !ev) { notFound('Not found', `#/predictions/${UI.esc(id)}`); return; }
 
   const { events } = data;
-  const doc = data.picks[eid]?.[id] || null;
+  let doc = data.picks[eid]?.[id] || null;
   const open = Picks.isOpen(ev, events);
   const close = Picks.closesAt(ev, events);
   const used = open ? null : Picks.resolver(data)(id, ev);
@@ -829,14 +891,27 @@ function renderEventPicks(id, eid, data, pools) {
   if (!isSeason) {
     const earlier = Picks.competitions(events).filter(e => (e.order || 0) < (ev.order || 0)).reverse();
     const last = earlier.map(e => ({ e, d: data.picks[e.id]?.[id] })).find(x => x.d);
-    if (last) { fills.last = last.d; actions.push(`<button type="button" class="btn btn-secondary btn-sm" data-fill="last">↺ Copy my ${UI.esc(shortEventName(last.e))} picks</button>`); }
+    if (last && Array.isArray(last.d.men)) { fills.last = last.d; actions.push(`<button type="button" class="btn btn-secondary btn-sm" data-fill="last">↺ Copy my ${UI.esc(shortEventName(last.e))} picks</button>`); }
     const s = events.find(e => e.type === 'season');
     const sd = s && data.picks[s.id]?.[id];
-    if (sd) { fills.season = sd; actions.push(`<button type="button" class="btn btn-secondary btn-sm" data-fill="season">↺ Copy my season picks</button>`); }
+    if (sd && Array.isArray(sd.men)) { fills.season = sd; actions.push(`<button type="button" class="btn btn-secondary btn-sm" data-fill="season">↺ Copy my season picks</button>`); }
   }
 
-  // While picks are open, a saved set is only shown on its owner's device.
-  if (open && doc && !Pins.isMine(participant)) {
+  // While picks are open they're private: the database shows them only to
+  // their owner, signed in with the PIN on this device.
+  if (open && (doc || Me.id() === id)) {
+    const my = _route;
+    let mine = false;
+    try {
+      if (await Pins.isSignedInAs(participant)) {
+        mine = true;
+        doc = await Participants.ownEventPicks(data.year, eid, id);
+      }
+    } catch (e) { console.warn('Own picks:', e); }
+    if (my !== _route) return;
+    if (mine) doc = doc && Array.isArray(doc.men) ? doc : null;
+  }
+  if (open && doc && !Array.isArray(doc.men)) {
     setView(`
       <div class="picks-top">
         <a href="#/predictions/${UI.esc(id)}" class="btn btn-secondary btn-sm">← Back</a>
@@ -848,7 +923,7 @@ function renderEventPicks(id, eid, data, pools) {
         <button type="button" class="btn btn-primary" id="btnItsMe">🔑 It's me — show and change</button>
       </div>`);
     document.getElementById('btnItsMe')?.addEventListener('click', async () => {
-      if (await Pins.unlock(id, participant.name)) refreshView();
+      try { if (await Pins.unlock(participant)) refreshView(); } catch (e) { UI.toast('❌ ' + e.message); }
     });
     return;
   }
@@ -889,7 +964,7 @@ function renderEventPicks(id, eid, data, pools) {
     fills,
     saveNote: (close ? `You can change your picks until ${fmtClose(close)}.` : 'You can change your picks until the event starts.') + ' 🔑 Saving asks for your PIN.',
     onSave: async (men, women) => {
-      if (!(await Pins.unlock(id, participant.name))) throw new Error('Not saved — your PIN is needed');
+      if (!(await Pins.unlock(participant))) throw new Error('Not saved — your PIN is needed');
       // Check the deadline against fresh data, not the page as it was drawn.
       const fresh = await Data.load(data.year, { force: true });
       const now = fresh.events.find(e => e.id === eid);
@@ -1355,12 +1430,8 @@ function viewRules() {
    VIEW: ADMIN
    ============================================================ */
 async function viewAdmin() {
-  const _h = 'ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f';
-  async function _chk(v) {
-    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v));
-    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
-  }
-
+  // The flag only shapes the UI; the database checks the admin's sign-in.
+  if (Storage.isAdmin() && !(await Pins.adminSignedIn().catch(() => false))) Storage.clearAdmin();
   if (!Storage.isAdmin()) {
     setView(`
       <div class="pin-box">
@@ -1368,7 +1439,7 @@ async function viewAdmin() {
           <div class="pin-box__lock">🔒</div>
           <h2>Admin Access</h2>
           <div class="form-group">
-            <input type="password" id="pinInput" placeholder="Enter PIN" class="pin-box__input" maxlength="20" aria-label="PIN" />
+            <input type="password" id="pinInput" placeholder="Admin password" class="pin-box__input" maxlength="64" aria-label="Admin password" autocomplete="current-password" />
           </div>
           <button class="btn btn-primary btn-block" id="pinSubmit">Enter</button>
           <div id="pinError" class="pin-box__error" role="alert"></div>
@@ -1378,11 +1449,12 @@ async function viewAdmin() {
     const submit = async () => {
       const val = document.getElementById('pinInput')?.value;
       if (!val) return;
-      if (await _chk(val) === _h) {
+      const err = await Pins.adminSignIn(val);
+      if (!err) {
         Storage.setAdmin();
         viewAdmin();
       } else {
-        document.getElementById('pinError').textContent = 'Incorrect PIN';
+        document.getElementById('pinError').textContent = err;
         document.getElementById('pinInput').value = '';
         document.getElementById('pinInput').focus();
       }
@@ -1402,6 +1474,18 @@ async function viewAdmin() {
     Data.load(year)
   ]);
   if (my !== _route) return;
+
+  // The database enforces picks deadlines it has been told about: publish them.
+  let deadlineNote = '';
+  if (isPerEvent({ season: SEASONS[year] || { format: '' } })) {
+    try {
+      const n = await Deadlines.sync(year, events);
+      deadlineNote = `<div class="notice">🔒 Picks deadlines are published to the database${n ? ` (${n} updated just now)` : ' and up to date'}. Saving picks is refused after them, and picks stay unreadable until them.</div>`;
+    } catch (e) {
+      deadlineNote = `<div class="notice text-warn">⚠ Couldn't publish the picks deadlines: ${UI.esc(e.message)}. Until they are, nobody can save picks.</div>`;
+    }
+    if (my !== _route) return;
+  }
 
   const fmtDate = iso => iso ? new Date(iso).toLocaleString() : 'never';
 
@@ -1443,6 +1527,7 @@ async function viewAdmin() {
       <div><h1>Admin · ${year}</h1><p>Manage events and rankings for the ${year} season (switch season in the top bar).</p></div>
       <button class="btn btn-secondary btn-sm" id="btnLogout">Log out</button>
     </div>
+    ${deadlineNote}
     <div class="notice">Rankings and results update automatically from worldsurfleague.com every 3 hours. Edits here override them for everyone — use them only to correct something. An edited event stops following WSL until it's deleted here.</div>
 
     <div class="card section-gap">
@@ -1562,7 +1647,8 @@ async function viewAdmin() {
     });
   });
 
-  document.getElementById('btnLogout')?.addEventListener('click', () => {
+  document.getElementById('btnLogout')?.addEventListener('click', async () => {
+    await Pins.adminSignOut().catch(() => {});
     Storage.clearAdmin();
     UI.toast('Logged out of admin');
     Router.navigate('/');
@@ -1606,7 +1692,7 @@ UI.initNavBurger();
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-season]');
   if (b) { e.preventDefault(); switchSeason(Number(b.dataset.season)); window.scrollTo(0, 0); return; }
-  if (e.target.closest('[data-not-me]')) { Me.clear(); refreshView(); return; }
+  if (e.target.closest('[data-not-me]')) { Me.clear().catch(() => {}).finally(refreshView); return; }
   if (e.target.closest('[data-install]') && _installPrompt) {
     _installPrompt.prompt();
     _installPrompt.userChoice.finally(() => { _installPrompt = null; refreshView(); });

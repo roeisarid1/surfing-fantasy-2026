@@ -13,6 +13,7 @@
    ============================================================ */
 
 import { seasonConfig, dataPath } from './seasons.js';
+import { Picks } from './picks.js';
 
 const PROJECT = 'surfing-fantasy';
 const API_KEY = 'AIzaSyDr6zMHMmV6eCooEuUIeyfWNxCvemKAzzU';
@@ -69,6 +70,15 @@ async function listCollection(name) {
   return docs;
 }
 
+/** One document; null when it's missing or not ours to read (yet). */
+async function getDocument(path) {
+  const res = await fetch(`${DOCS}${path}?key=${API_KEY}`, { cache: 'no-store' });
+  if (res.status === 404 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`Firestore ${path}: HTTP ${res.status}`);
+  const d = await res.json();
+  return { id: d.name.split('/').pop(), ...decodeFields(d.fields) };
+}
+
 // GitHub Pages sends ETags: `no-cache` revalidates (a cheap 304) instead of
 // re-downloading, unlike the old `?v=Date.now()` cache-buster.
 async function json(path) {
@@ -110,27 +120,36 @@ function pickRankings(gender, local, overrides, year = LEGACY_YEAR) {
 
 const byJoin = (a, b) => new Date(a.createdAt) - new Date(b.createdAt);
 
-/** Split the predictions collection into 2026-style picks and per-event picks of `year`. */
-function splitPredictions(docs, year) {
-  const legacy = {};
+/**
+ * Per-event picks of `year`, from the public "picked" markers. The picks
+ * themselves are read only for events whose picks have closed (the database
+ * refuses them before that); an open event's entry is just
+ * { participantId, eventId, updatedAt, hidden: true } — enough to show who
+ * has picked. getDoc(id) → doc | null.
+ */
+async function revealPicks(year, markers, events, getDoc) {
   const picks = {};
-  for (const d of docs) {
-    if (d.season == null) {
-      if (year === LEGACY_YEAR) { const { id, ...rest } = d; legacy[id] = rest; }
-      continue;
-    }
-    if (Number(d.season) !== year || !d.eventId || !d.participantId) continue;
-    (picks[d.eventId] ||= {})[d.participantId] = d;
-  }
-  return { legacy, picks };
+  await Promise.all(markers
+    .filter(m => Number(m.season) === year && m.eventId && m.participantId)
+    .map(async m => {
+      const entry = { season: year, eventId: m.eventId, participantId: m.participantId, updatedAt: m.updatedAt, hidden: true };
+      const ev = events.find(e => e.id === m.eventId);
+      if (ev && !Picks.isOpen(ev, events)) {
+        const d = await getDoc(Picks.docId(year, m.eventId, m.participantId)).catch(() => null);
+        if (d && Array.isArray(d.men)) { const { id, ...rest } = d; Object.assign(entry, rest, { hidden: false }); }
+      }
+      (picks[m.eventId] ||= {})[m.participantId] = entry;
+    }));
+  return picks;
 }
 
 async function fetchSnapshot(year) {
   // Each source fails independently: a Firestore hiccup still shows WSL data.
   const soft = (p, fallback, label) => p.catch(e => { console.warn(`[Data] ${label}:`, e.message); return fallback; });
-  const [participants, predictions, eventOverrides, rankOverrides, season, men, women] = await Promise.all([
+  const perEvent = seasonConfig(year).format === 'per-event';
+  const [participants, markers, eventOverrides, rankOverrides, season, men, women] = await Promise.all([
     listCollection('participants'),
-    listCollection('predictions'),
+    perEvent ? listCollection('picked') : [],
     soft(listCollection('events'), [], 'events'),
     soft(listCollection('overrides'), [], 'overrides'),
     soft(json(dataPath(year, 'season')), [], 'season json'),
@@ -138,7 +157,16 @@ async function fetchSnapshot(year) {
     soft(json(dataPath(year, 'rankings-women')), null, 'women json')
   ]);
 
-  const { legacy, picks } = splitPredictions(predictions, year);
+  const events = mergeEvents(season, eventOverrides.filter(e => inSeason(e, year)));
+  const legacy = {};
+  let picks = {};
+  if (perEvent) {
+    picks = await revealPicks(year, markers, events, id => getDocument('predictions/' + id));
+  } else {
+    // 'classic' (2026): one doc per participant, id = participant id.
+    const docs = await Promise.all(participants.map(p => getDocument('predictions/' + p.id)));
+    docs.forEach(d => { if (d && d.season == null) { const { id, ...rest } = d; legacy[id] = rest; } });
+  }
 
   return {
     year,
@@ -146,7 +174,7 @@ async function fetchSnapshot(year) {
     participants: participants.sort(byJoin),
     predictions: legacy,
     picks,
-    events: mergeEvents(season, eventOverrides.filter(e => inSeason(e, year))),
+    events,
     rankings: {
       men: pickRankings('men', men, rankOverrides, year),
       women: pickRankings('women', women, rankOverrides, year)
@@ -197,7 +225,7 @@ export const Data = {
 };
 
 // Exposed for tests.
-export const _internal = { decodeFields, mergeEvents, pickRankings, splitPredictions, inSeason };
+export const _internal = { decodeFields, mergeEvents, pickRankings, revealPicks, inSeason };
 
 /** Same content? (ignores timestamps) — used to skip a needless re-render. */
 export function sameData(a, b) {
