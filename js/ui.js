@@ -50,6 +50,55 @@ export const UI = {
     overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
   },
 
+  /**
+   * A PIN dialog. Resolves with the PIN, or null when cancelled.
+   * opts: title, message, confirm (ask twice), check(pin, again) → error text | null
+   */
+  pinDialog(opts) {
+    return new Promise(resolve => {
+      document.getElementById('appModal')?.remove();
+      const overlay = document.createElement('div');
+      overlay.className = 'overlay';
+      overlay.id = 'appModal';
+      const field = (id, label) => `
+        <div class="form-group">
+          <label for="${id}">${label}</label>
+          <input type="password" id="${id}" class="pin-box__input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" />
+        </div>`;
+      overlay.innerHTML = `
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+          <h3 id="pinTitle">🔑 ${this.esc(opts.title)}</h3>
+          <p>${this.esc(opts.message)}</p>
+          ${field('pinA', 'PIN')}
+          ${opts.confirm ? field('pinB', 'Again') : ''}
+          <div id="pinErr" class="pin-box__error" role="alert"></div>
+          <div class="modal-actions">
+            <button class="btn btn-secondary" id="pinCancel">Cancel</button>
+            <button class="btn btn-primary" id="pinOk">${opts.confirm ? 'Set PIN' : 'OK'}</button>
+          </div>
+        </div>`;
+      document.body.appendChild(overlay);
+      const a = overlay.querySelector('#pinA');
+      const b = overlay.querySelector('#pinB');
+      const err = overlay.querySelector('#pinErr');
+      const done = val => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(val); };
+      const onKey = e => { if (e.key === 'Escape') done(null); };
+      const ok = async () => {
+        const problem = await opts.check(a.value.trim(), b ? b.value.trim() : undefined);
+        if (!problem) { done(a.value.trim()); return; }
+        err.textContent = problem;
+        a.value = ''; if (b) b.value = '';
+        a.focus();
+      };
+      document.addEventListener('keydown', onKey);
+      [a, b].filter(Boolean).forEach(el => el.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); }));
+      overlay.querySelector('#pinOk').addEventListener('click', ok);
+      overlay.querySelector('#pinCancel').addEventListener('click', () => done(null));
+      overlay.addEventListener('click', e => { if (e.target === overlay) done(null); });
+      a.focus();
+    });
+  },
+
   esc(str) {
     if (!str && str !== 0) return '';
     return String(str)

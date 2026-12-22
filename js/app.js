@@ -12,6 +12,7 @@ import { Router }       from './router.js';
 import { UI }           from './ui.js';
 import { renderSeasonRace, shortEventName, SERIES_COLORS } from './chart.js';
 import { Picks }        from './picks.js';
+import { Pins }         from './pins.js';
 import { SEASONS, SEASON_YEARS, CURRENT_SEASON, selectedSeason, setSelectedSeason, dataPath } from './seasons.js';
 
 // Expose Scoring to UI helpers
@@ -349,6 +350,7 @@ function viewParticipants() {
           <div class="participant-row__actions">
             <a href="#/predictions/${UI.esc(p.id)}" class="btn btn-primary btn-sm">${action}</a>
             ${isAdmin ? `<button class="btn btn-secondary btn-sm btn-rename" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Rename</button>` : ''}
+            ${isAdmin && perEvent ? `<button class="btn btn-secondary btn-sm btn-pin-reset" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}"${p.pinHash ? '' : ' disabled title="No PIN set yet"'}>🔑 Reset PIN</button>` : ''}
             ${isAdmin ? `<button class="btn btn-danger btn-sm btn-delete" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}" aria-label="Delete ${UI.esc(p.name)}">✕</button>` : ''}
           </div>
         </div>`;
@@ -416,6 +418,17 @@ function viewParticipants() {
         document.getElementById(`rename-${id}`)?.addEventListener('keydown', e => {
           if (e.key === 'Enter') document.getElementById(`saveRename-${id}`)?.click();
         });
+      });
+    });
+
+    document.querySelectorAll('.btn-pin-reset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        UI.confirm('Reset PIN', `${btn.dataset.name} will choose a new PIN the next time they save picks.`, async () => {
+          await Pins.reset(btn.dataset.id);
+          Data.invalidate();
+          UI.toast(`${btn.dataset.name}'s PIN was reset`);
+          refreshView();
+        }, { confirmLabel: 'Reset' });
       });
     });
 
@@ -764,8 +777,9 @@ function renderEventPicks(id, eid, data, pools) {
     chip: pickChip(score, live, { men: isSeason ? 5 : 8, women: isSeason ? 3 : 4 }),
     actions: actions.join(''),
     fills,
-    saveNote: close ? `You can change your picks until ${fmtClose(close)}.` : 'You can change your picks until the event starts.',
+    saveNote: (close ? `You can change your picks until ${fmtClose(close)}.` : 'You can change your picks until the event starts.') + ' 🔑 Saving asks for your PIN.',
     onSave: async (men, women) => {
+      if (!(await Pins.unlock(id, participant.name))) throw new Error('Not saved — your PIN is needed');
       // Check the deadline against fresh data, not the page as it was drawn.
       const fresh = await Data.load(data.year, { force: true });
       const now = fresh.events.find(e => e.id === eid);
