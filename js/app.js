@@ -142,7 +142,7 @@ function picksOpenCard(data) {
   return `
     <div class="card section-gap picks-open">
       <div class="card-head"><h2>Picks are open</h2><a href="#/rules" class="text-dim small">How it works →</a></div>
-      ${items}
+      <div class="open-ev-list">${items}</div>
     </div>`;
 }
 
@@ -1107,7 +1107,7 @@ function renderEvents(data) {
       <h1>Events ${data.year}</h1>
       <p>${counts.done} of ${counts.total} competitions scored${Scoring.isSeasonComplete(events) ? ' · Season Bonus scored' : ''}. Open an event to see who scored what.</p>
     </div>
-    ${eventCards}
+    <div class="events-list">${eventCards}</div>
   `);
 
   UI.bindToggles(document.getElementById('app'));

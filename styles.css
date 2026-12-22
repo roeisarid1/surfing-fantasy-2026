@@ -150,9 +150,8 @@ h1, h2, h3 { line-height: 1.2; }
 
 /* ---------- App Container ---------- */
 .app-container {
-  max-width: 980px;
   margin: 0 auto;
-  padding: 32px 18px 72px;
+  padding: 32px clamp(18px, 3vw, 48px) 72px;
 }
 
 /* ---------- Page Loader ---------- */
@@ -204,7 +203,7 @@ h1, h2, h3 { line-height: 1.2; }
 
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px;
 }
 
@@ -1016,4 +1015,17 @@ code { background: var(--bg); padding: 2px 6px; border-radius: 4px; font-size: .
   .nav__wave { font-size: 20px; }
   .rules-table td, .rules-table th { padding: 6px 5px !important; }
   .card { padding: 16px; }
+}
+
+/* ---------- Wide screens: use the width ---------- */
+@media (min-width: 1200px) {
+  .open-ev-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 0 32px; }
+  .open-ev-list .open-ev { border-top: 0; padding-top: 0; }
+  .events-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
+  .events-list .event-card { margin-bottom: 0; }
+  /* An opened event takes the whole row, so its scores have room. */
+  .events-list .event-card:has(> [aria-expanded="true"]) { grid-column: 1 / -1; }
+}
+@media (min-width: 1700px) {
+  .events-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

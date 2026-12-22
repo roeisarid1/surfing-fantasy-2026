@@ -7,7 +7,7 @@
    Everything else (Firestore, Google Fonts, the Firebase SDK) goes
    straight to the network: data.js keeps its own saved snapshot.
    ============================================================ */
-const CACHE = 'sfl-v1';
+const CACHE = 'sfl-v2';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/data.js', 'js/scoring.js', 'js/pins.js', 'js/ui.js', 'js/chart.js',
@@ -33,7 +33,8 @@ self.addEventListener('fetch', e => {
 
 async function networkFirst(req, e) {
   const cache = await caches.open(CACHE);
-  const network = fetch(req).then(res => {
+  // no-cache: always ask the server (a cheap 304 when nothing changed), never a stale HTTP-cache copy.
+  const network = fetch(req, { cache: 'no-cache' }).then(res => {
     if (res.ok) cache.put(req, res.clone());
     return res;
   });
