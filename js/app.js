@@ -135,8 +135,7 @@ function picksOpenCard(data) {
         <div class="chips">${chips || '<span class="text-dim small">No participants yet</span>'}</div>
         <div class="open-ev__count">${pickedCount(data, ev)} of ${data.participants.length} picked · tap a name to make or change picks</div>
         <div class="open-ev__tools">
-          <a class="btn btn-secondary btn-sm" href="https://wa.me/?text=${encodeURIComponent(remindText(data, ev, close))}" target="_blank" rel="noopener">📣 Remind on WhatsApp</a>
-          ${close ? `<button type="button" class="btn btn-secondary btn-sm" data-ics="${UI.esc(ev.id)}">📅 Add to calendar</button>` : ''}
+          ${close ? `<a class="btn btn-secondary btn-sm" href="${UI.esc(googleCalendarUrl(ev, close))}" target="_blank" rel="noopener">📅 Add to Google Calendar</a>` : ''}
         </div>
       </div>`;
   }).join('');
@@ -149,45 +148,44 @@ function picksOpenCard(data) {
 
 const siteUrl = () => location.origin + location.pathname;
 
-/** A ready message for the group chat: the deadline and who hasn't picked yet. */
-function remindText(data, ev, close) {
-  const mine = data.picks[ev.id] || {};
-  const missing = data.participants.filter(p => !mine[p.id]).map(p => p.name);
-  return [
-    `🏄 Fantasy Surf League · ${evTitle(ev)}`,
-    close ? `Picks close ${fmtClose(close)} (${UI.fmtDuration(close - Date.now())} left).` : 'Picks close when the event starts.',
-    missing.length ? `Still to pick: ${missing.join(', ')}` : 'Everyone has picked ✓',
-    siteUrl()
-  ].join('\n');
+/** A Google Calendar "new event" link for a picks deadline: the hour before it closes. */
+function googleCalendarUrl(ev, close) {
+  const z = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const q = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `🏄 Picks close: ${evTitle(ev)}`,
+    dates: `${z(close - 60 * 60 * 1000)}/${z(close)}`,
+    details: `Make or change your Fantasy Surf League picks before ${fmtClose(close)}:\n${siteUrl()}`
+  });
+  return `https://calendar.google.com/calendar/render?${q}`;
 }
 
-/** A calendar file for a picks deadline, with reminders a day and an hour ahead. */
-function downloadIcs(ev, close) {
-  const z = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const esc = t => String(t).replace(/([,;\\])/g, '\\$1');
-  const alarm = (before, text) => ['BEGIN:VALARM', `TRIGGER:${before}`, 'ACTION:DISPLAY', `DESCRIPTION:${esc(text)}`, 'END:VALARM'];
-  const lines = [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Fantasy Surf League//Picks//EN', 'CALSCALE:GREGORIAN',
-    'BEGIN:VEVENT',
-    `UID:${ev.id}-picks-close@fantasy-surf-league`,
-    `DTSTAMP:${z(Date.now())}`,
-    `DTSTART:${z(close - 60 * 60 * 1000)}`,
-    `DTEND:${z(close)}`,
-    `SUMMARY:${esc(`🏄 Picks close: ${evTitle(ev)}`)}`,
-    `DESCRIPTION:${esc(`Make or change your picks before ${fmtClose(close)}: ${siteUrl()}`)}`,
-    `URL:${siteUrl()}`,
-    // Triggers count from the start, which is an hour before the deadline.
-    ...alarm('-PT23H', 'Picks close tomorrow'),
-    ...alarm('PT0M', 'Picks close in an hour'),
-    'END:VEVENT', 'END:VCALENDAR'
-  ];
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' }));
-  a.download = `picks-${ev.id}.ics`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+/* ---------- Install as an app (PWA) ---------- */
+let _installPrompt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _installPrompt = e; if (location.hash === '' || location.hash === '#/') refreshView(); });
+window.addEventListener('appinstalled', () => { _installPrompt = null; UI.toast('📲 Installed — find Surf League on your home screen'); });
+
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installDismissed = () => { try { return !!localStorage.getItem('sfl:install-dismissed'); } catch { return true; } };
+
+/** On a phone, outside the installed app: how to put it on the home screen. */
+function installCard() {
+  if (isStandalone() || installDismissed()) return '';
+  const how = _installPrompt
+    ? `<button type="button" class="btn btn-primary btn-sm" data-install>📲 Install</button>`
+    : isIOS() ? `<span class="install-card__how">Tap <strong>Share</strong>, then <strong>Add to Home Screen</strong></span>` : '';
+  if (!how) return '';
+  return `
+    <div class="install-card section-gap">
+      <img src="icons/icon-192.png" alt="" class="install-card__icon" width="44" height="44" />
+      <div class="install-card__text">
+        <strong>Get the app</strong>
+        <span class="text-dim small">Surf League on your home screen, full screen, one tap away.</span>
+        ${how}
+      </div>
+      <button type="button" class="install-card__close" data-install-dismiss aria-label="Dismiss">×</button>
+    </div>`;
 }
 
 /** "Hi Roei": this device's participant and their open picks, one tap away. */
@@ -312,6 +310,7 @@ function viewDashboard() {
         <h1>Fantasy Surf League ${year}</h1>
         <p>WSL Championship Tour · ${isPerEvent(data) ? 'Season picks + fresh picks for every event' : 'Season-long prediction league'}</p>
       </div>
+      ${installCard()}
       ${hallOfFame(data)}
       ${meCard(data)}
       ${revealCard(data)}
@@ -1607,15 +1606,16 @@ UI.initNavBurger();
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-season]');
   if (b) { e.preventDefault(); switchSeason(Number(b.dataset.season)); window.scrollTo(0, 0); return; }
-  const ics = e.target.closest('[data-ics]');
-  if (ics) {
-    const data = Data.peek(selectedSeason());
-    const ev = data?.events.find(x => x.id === ics.dataset.ics);
-    const close = ev && Picks.closesAt(ev, data.events);
-    if (close) downloadIcs(ev, close);
+  if (e.target.closest('[data-not-me]')) { Me.clear(); refreshView(); return; }
+  if (e.target.closest('[data-install]') && _installPrompt) {
+    _installPrompt.prompt();
+    _installPrompt.userChoice.finally(() => { _installPrompt = null; refreshView(); });
     return;
   }
-  if (e.target.closest('[data-not-me]')) { Me.clear(); refreshView(); }
+  if (e.target.closest('[data-install-dismiss]')) {
+    try { localStorage.setItem('sfl:install-dismissed', '1'); } catch { /* private mode */ }
+    e.target.closest('.install-card')?.remove();
+  }
 });
 
 const go = fn => params => { _route++; window.scrollTo(0, 0); fn(params); };
@@ -1642,3 +1642,7 @@ Router
   .on('/admin',               go(() => viewAdmin()));
 
 Router.start();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker:', err)));
+}

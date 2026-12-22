@@ -860,6 +860,23 @@ button.pool-item { width: 100%; background: none; border: 0; border-bottom: 1px 
 button.pool-item:last-child { border-bottom: 0; }
 .pool-item[hidden] { display: none; }
 .hub { display: flex; flex-direction: column; gap: 8px; }
+/* ---------- Install as an app ---------- */
+.install-card {
+  position: relative; display: flex; gap: 14px; align-items: flex-start;
+  padding: 14px 40px 14px 16px; background: var(--card);
+  border: 1px solid var(--border); border-radius: var(--radius);
+}
+.install-card__icon { border-radius: 10px; flex-shrink: 0; }
+.install-card__text { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.install-card__text strong { color: var(--sand); }
+.install-card__how { font-size: 13px; color: var(--text-muted); }
+.install-card__text .btn { margin-top: 4px; }
+.install-card__close {
+  position: absolute; top: 6px; right: 6px; width: 32px; height: 32px;
+  background: none; border: 0; font-size: 22px; line-height: 1; color: var(--text-dim);
+}
+@media (min-width: 900px) { .install-card { display: none; } }
+
 /* ---------- Picks open: tools, "Hi …", reveal ---------- */
 .open-ev__tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .me-card .card-head { align-items: baseline; }
