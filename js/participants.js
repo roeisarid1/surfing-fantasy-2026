@@ -5,6 +5,7 @@
    Collections: "participants", "predictions"
    ============================================================ */
 import { Data } from './data.js';
+import { Picks } from './picks.js';
 
 const fb = () => import('./firebase.js');
 
@@ -31,13 +32,31 @@ export const Participants = {
     Data.invalidate();
   },
 
+  /** Removes the participant and every pick they ever made (all seasons). */
   async delete(id) {
-    const { db, doc, deleteDoc } = await fb();
-    await deleteDoc(doc(db, 'participants', id));
+    const { db, doc, deleteDoc, collection, getDocs, query, where } = await fb();
+    const perEvent = await getDocs(query(collection(db, 'predictions'), where('participantId', '==', id)));
+    await Promise.all(perEvent.docs.map(d => deleteDoc(d.ref)));
     await deleteDoc(doc(db, 'predictions', id));
+    await deleteDoc(doc(db, 'participants', id));
     Data.invalidate();
   },
 
+  /**
+   * Per-event picks (seasons with format 'per-event'). The caller checks the
+   * deadline first (Picks.isOpen); updatedAt is the server's clock, so picks
+   * saved after the deadline are ignored by scoring whatever the browser says.
+   */
+  async saveEventPicks(year, eventId, participantId, men, women) {
+    const { db, doc, getDoc, setDoc, serverTimestamp } = await fb();
+    const ref = doc(db, 'predictions', Picks.docId(year, eventId, participantId));
+    const snap = await getDoc(ref);
+    const createdAt = snap.exists() && snap.data().createdAt ? snap.data().createdAt : new Date().toISOString();
+    await setDoc(ref, { season: year, eventId, participantId, men, women, createdAt, updatedAt: serverTimestamp() });
+    Data.invalidate();
+  },
+
+  // 'classic' seasons (2026): one set of picks, editable for an hour.
   // First save sets submittedAt; later saves inside the lock window keep it.
   // Reads the stored doc straight from Firestore so the lock can't be reset
   // from a stale cache.

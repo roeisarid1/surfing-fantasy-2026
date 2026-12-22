@@ -1,0 +1,156 @@
+[
+  {
+    "id": "ct-event-01-2027",
+    "name": "Rip Curl Pro Bells Beach",
+    "date": "2027-03-25",
+    "order": 1,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-02-2027",
+    "name": "Western Australia Margaret River Pro",
+    "date": "2027-04-09",
+    "order": 2,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "bonsoy-gold-coast-pro-2027",
+    "name": "Bonsoy Gold Coast Pro",
+    "date": "2027-04-24",
+    "order": 3,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-04-2027",
+    "name": "Corona Cero New Zealand Pro",
+    "date": "2027-05-08",
+    "order": 4,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-05-2027",
+    "name": "Surf City El Salvador Pro",
+    "date": "2027-06-03",
+    "order": 5,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-06-2027",
+    "name": "VIVO Rio Pro",
+    "date": "2027-06-18",
+    "order": 6,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-07-2027",
+    "name": "Fiji Pro",
+    "date": "2027-08-10",
+    "order": 7,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-08-2027",
+    "name": "Tahiti Pro",
+    "date": "2027-08-26",
+    "order": 8,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-09-2027",
+    "name": "São Paulo CT",
+    "date": "2027-09-10",
+    "order": 9,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-10-2027",
+    "name": "Philippines Pro",
+    "date": "2027-09-30",
+    "order": 10,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-11-2027",
+    "name": "MEO Rip Curl Pro",
+    "date": "2027-10-21",
+    "order": 11,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-12-2027",
+    "name": "Surf Abu Dhabi Pro",
+    "date": "2027-11-12",
+    "order": 12,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "ct-event-13-2027",
+    "name": "Lexus Pipe Masters",
+    "date": "2027-12-08",
+    "order": 13,
+    "type": "competition",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  },
+  {
+    "id": "world-rankings-bonus",
+    "name": "Season Bonus — WSL World Rankings",
+    "date": "2027-12-31",
+    "order": 14,
+    "type": "season",
+    "status": "upcoming",
+    "completed": false,
+    "men": [],
+    "women": []
+  }
+]

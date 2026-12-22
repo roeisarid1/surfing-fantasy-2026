@@ -2,12 +2,14 @@
    scrape-wsl.js — Pull everything the app needs from
    worldsurfleague.com and write it into data/.
 
-     data/current-rankings-men.json     season standings (men)
-     data/current-rankings-women.json   season standings (women)
-     data/season-2026.json              per-event results + schedule
+     data/<year>/rankings-men.json     season standings (men)
+     data/<year>/rankings-women.json   season standings (women)
+     data/<year>/season.json           per-event results + schedule
+     data/<year>/surfers-*.json        the pick pool (only ever grows)
 
    Run:  node scripts/scrape-wsl.js
-   Env:  YEAR=2026   (defaults to the current calendar year)
+   Scrapes the current season from js/seasons.js. YEAR=<year> in the
+   environment scrapes that season too (the workflow's manual input).
 
    Nothing is written unless the parse looks sane, so a markup change
    on WSL's side surfaces as a non-zero exit rather than empty results.
@@ -17,19 +19,18 @@ const fs = require('fs');
 const path = require('path');
 const { fetchRankings, fetchSchedule, unmappedCountries } = require('./lib/wsl');
 
-const YEAR = process.env.YEAR || String(new Date().getFullYear());
 const DATA_DIR = path.join(__dirname, '..', 'data');
-const SEASON_FILE = path.join(DATA_DIR, `season-${YEAR}.json`);
+const yearDir = (year) => path.join(DATA_DIR, String(year));
 
 const MIN_MEN = 20;
 const MIN_WOMEN = 15;
 const MIN_EVENTS = 8;
 
-/* The app's event ids are referenced by Firestore admin overrides
-   (collection "events", keyed by these ids), so they must stay stable
-   even though WSL's own slugs are longer and sponsor-dependent. Anything
-   not listed here falls back to `<wsl-slug>-<year>`. */
-const EVENT_ID_ALIASES = {
+/* Event ids are what picks and admin edits are keyed by, so they must
+   never change mid-season. 2026's were hand-named before the scraper
+   existed — those are pinned here. Later seasons get ids from
+   eventId() below and then keep them (matched by name, else by slot). */
+const EVENT_ID_ALIASES_2026 = {
   'rip-curl-pro-bells-beach': 'bells-beach-2026',
   'western-australia-margaret-river-pro': 'margaret-river-2026',
   'bonsoy-gold-coast-pro': 'gold-coast-2026',
@@ -44,7 +45,7 @@ const EVENT_ID_ALIASES = {
   'lexus-pipe-masters': 'pipe-masters-2026'
 };
 
-const SEASON_BONUS_ID = 'world-rankings-bonus';
+const SEASON_BONUS_ID = 'world-rankings-bonus';  // same as js/seasons.js
 
 const warnings = [];
 const warn = (msg) => {
@@ -117,20 +118,55 @@ function writeIfChanged(file, next, label) {
    Season file
    ------------------------------------------------------------ */
 
-function eventId(ev, existing) {
-  if (ev.slug && EVENT_ID_ALIASES[ev.slug]) return EVENT_ID_ALIASES[ev.slug];
+function eventId(ev, existing, year, taken) {
+  if (String(year) === '2026' && ev.slug && EVENT_ID_ALIASES_2026[ev.slug]) {
+    return EVENT_ID_ALIASES_2026[ev.slug];
+  }
+  const free = (e) => e.id !== SEASON_BONUS_ID && !taken.has(e.id);
 
-  // WSL publishes some events before their page exists, so an event can gain a
-  // slug mid-season. Reusing the id we already stored for that name keeps the
-  // event from splitting in two once the link appears.
-  const known = existing.find((e) => e.name === ev.name && e.id !== SEASON_BONUS_ID);
+  // WSL publishes some events before their page exists, so an event gains a
+  // slug mid-season, and sponsors rename events. Reusing the id we already
+  // stored — by name, else by the same calendar slot and date — keeps picks
+  // attached to the event.
+  const known =
+    existing.find((e) => free(e) && e.name === ev.name) ||
+    existing.find((e) => free(e) && e.order === ev.number && e.date === ev.date);
   if (known) return known.id;
 
-  if (!ev.slug) return `ct-event-${String(ev.number).padStart(2, '0')}-${YEAR}`;
-  return `${ev.slug}-${YEAR}`;
+  if (!ev.slug) return `ct-event-${String(ev.number).padStart(2, '0')}-${year}`;
+  return `${ev.slug}-${year}`;
 }
 
-function buildSeason(schedule, men, women, existing) {
+/**
+ * WSL serves the latest finished season for a year that hasn't started
+ * (the 2027 page shows 2026's standings in December). Rankings only count
+ * when the season has begun and no event has more results than ran.
+ */
+function rankingsBelongToSeason(schedule, athletes) {
+  const ran = schedule.filter((e) => e.status !== 'upcoming' && e.status !== 'canceled').length;
+  const withResults = athletes.placesByEvent.filter((list) => list && list.length > 0).length;
+  return ran > 0 && withResults <= ran;
+}
+
+/** Pick pool: everyone already in it, plus anyone new in the standings. Never shrinks. */
+function mergeRoster(roster, standings) {
+  const out = roster.map(({ name, country }) => ({ name, country }));
+  const have = new Set(out.map((s) => s.name.toLowerCase()));
+  for (const s of standings) {
+    if (have.has(s.name.toLowerCase())) continue;
+    have.add(s.name.toLowerCase());
+    out.push({ name: s.name, country: s.country });
+  }
+  return out;
+}
+
+function serializeRoster(rows) {
+  const lines = rows.map((r) => `  { "name": ${JSON.stringify(r.name)}, "country": ${JSON.stringify(r.country)} }`);
+  return `[\n${lines.join(',\n')}\n]\n`;
+}
+
+function buildSeason(schedule, men, women, existing, year = 2026) {
+  const taken = new Set();
   const events = schedule.map((ev) => {
     const idx = ev.number - 1;
     const menResults = men.placesByEvent[idx] || [];
@@ -148,8 +184,10 @@ function buildSeason(schedule, men, women, existing) {
       completed = false;
     }
 
+    const id = eventId(ev, existing, year, taken);
+    taken.add(id);
     return {
-      id: eventId(ev, existing),
+      id,
       name: ev.name,
       date: ev.date,
       order: ev.number,
@@ -188,7 +226,7 @@ function buildSeason(schedule, men, women, existing) {
   events.push({
     id: SEASON_BONUS_ID,
     name: prevBonus?.name || 'Season Bonus — WSL World Rankings',
-    date: prevBonus?.date || `${YEAR}-12-31`,
+    date: prevBonus?.date || `${year}-12-31`,
     order: events.length + 1,
     type: 'season',
     status: seasonOver ? 'over' : 'upcoming',
@@ -204,53 +242,72 @@ function buildSeason(schedule, men, women, existing) {
 
 /* ------------------------------------------------------------ */
 
-async function main() {
-  const [men, women, schedule] = await Promise.all([
-    fetchRankings('mct', YEAR),
-    fetchRankings('wct', YEAR),
-    fetchSchedule(YEAR)
+async function scrapeSeason(year, isCurrent) {
+  const [rawMen, rawWomen, schedule] = await Promise.all([
+    fetchRankings('mct', year),
+    fetchRankings('wct', year),
+    fetchSchedule(year)
   ]);
 
-  if (men.standings.length < MIN_MEN) {
-    throw new Error(
-      `men's rankings: ${men.standings.length} rows (expected ≥ ${MIN_MEN}) — ` +
-        'the page markup probably changed'
-    );
-  }
-  if (women.standings.length < MIN_WOMEN) {
-    throw new Error(
-      `women's rankings: ${women.standings.length} rows (expected ≥ ${MIN_WOMEN}) — ` +
-        'the page markup probably changed'
-    );
-  }
   if (schedule.length < MIN_EVENTS) {
     throw new Error(
-      `schedule: ${schedule.length} events (expected ≥ ${MIN_EVENTS}) — ` +
+      `${year} schedule: ${schedule.length} events (expected ≥ ${MIN_EVENTS}) — ` +
         'the page markup probably changed'
     );
+  }
+
+  // Before the first event WSL's rankings page for this year is last season's.
+  const started = rankingsBelongToSeason(schedule, rawMen);
+  const empty = { standings: [], placesByEvent: [] };
+  const men = started ? rawMen : empty;
+  const women = started ? rawWomen : empty;
+  if (!started) {
+    console.log(`${year}: season not started — rankings left empty`);
+  } else {
+    if (men.standings.length < MIN_MEN) {
+      throw new Error(
+        `${year} men's rankings: ${men.standings.length} rows (expected ≥ ${MIN_MEN}) — ` +
+          'the page markup probably changed'
+      );
+    }
+    if (women.standings.length < MIN_WOMEN) {
+      throw new Error(
+        `${year} women's rankings: ${women.standings.length} rows (expected ≥ ${MIN_WOMEN}) — ` +
+          'the page markup probably changed'
+      );
+    }
   }
 
   console.log(
-    `Fetched ${YEAR}: ${men.standings.length} men, ${women.standings.length} women, ` +
+    `Fetched ${year}: ${men.standings.length} men, ${women.standings.length} women, ` +
       `${schedule.length} events`
   );
 
+  const dir = yearDir(year);
+  fs.mkdirSync(dir, { recursive: true });
+
   writeIfChanged(
-    path.join(DATA_DIR, 'current-rankings-men.json'),
+    path.join(dir, 'rankings-men.json'),
     serializeRankings(men.standings),
-    `rankings/men   (leader ${men.standings[0].name})`
+    `${year} rankings/men   (leader ${men.standings[0]?.name || '—'})`
   );
   writeIfChanged(
-    path.join(DATA_DIR, 'current-rankings-women.json'),
+    path.join(dir, 'rankings-women.json'),
     serializeRankings(women.standings),
-    `rankings/women (leader ${women.standings[0].name})`
+    `${year} rankings/women (leader ${women.standings[0]?.name || '—'})`
   );
 
-  const existing = fs.existsSync(SEASON_FILE)
-    ? JSON.parse(fs.readFileSync(SEASON_FILE, 'utf8'))
-    : [];
-  const season = buildSeason(schedule, men, women, existing);
-  writeIfChanged(SEASON_FILE, serializeSeason(season), `season-${YEAR}`);
+  // Past seasons are an archive: their pick pool stays as it was.
+  for (const [g, athletes] of isCurrent ? [['men', men], ['women', women]] : []) {
+    const file = path.join(dir, `surfers-${g}.json`);
+    const roster = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+    writeIfChanged(file, serializeRoster(mergeRoster(roster, athletes.standings)), `${year} surfers/${g}`);
+  }
+
+  const seasonFile = path.join(dir, 'season.json');
+  const existing = fs.existsSync(seasonFile) ? JSON.parse(fs.readFileSync(seasonFile, 'utf8')) : [];
+  const season = buildSeason(schedule, men, women, existing, year);
+  writeIfChanged(seasonFile, serializeSeason(season), `${year} season`);
 
   for (const ev of season) {
     if (ev.type === 'season') continue;
@@ -260,6 +317,13 @@ async function main() {
         `(${ev.men.length}m / ${ev.women.length}w)`
     );
   }
+}
+
+async function main() {
+  const { CURRENT_SEASON } = await import('../js/seasons.js');
+  // The workflow still passes YEAR (its manual-run input); scrape that too.
+  const years = [...new Set([CURRENT_SEASON, Number(process.env.YEAR) || null].filter(Boolean))];
+  for (const year of years) await scrapeSeason(year, year === CURRENT_SEASON);
 
   for (const c of unmappedCountries()) {
     warn(`no country code mapped for "${c}" — wrote the full name`);
@@ -275,4 +339,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { buildSeason, SEASON_BONUS_ID };
+module.exports = { buildSeason, rankingsBelongToSeason, mergeRoster, SEASON_BONUS_ID };

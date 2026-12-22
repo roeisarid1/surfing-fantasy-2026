@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Surfing Fantasy League 2026</title>
-    <meta name="description" content="Fantasy Surf League 2026 — predict the WSL Championship Tour top 5 men and top 3 women, score every event, and follow the season race." />
+    <title>Fantasy Surf League</title>
+    <meta name="description" content="Fantasy Surf League — predict the WSL Championship Tour: season picks for the world titles plus fresh picks for every event." />
     <meta name="theme-color" content="#1a8c82" />
-    <meta property="og:title" content="Fantasy Surf League 2026" />
+    <meta property="og:title" content="Fantasy Surf League" />
     <meta property="og:description" content="Final standings, the season race and every event's scores." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%84%3C/text%3E%3C/svg%3E" />
     <!-- Start the data requests right away, in parallel with the JS download.
@@ -25,8 +25,11 @@
         ['participants', 'predictions', 'events', 'overrides'].forEach(function (c) {
           p[c] = get(base + c + '?pageSize=300&key=' + key, 'no-store');
         });
-        ['season-2026', 'current-rankings-men', 'current-rankings-women'].forEach(function (f) {
-          p[f] = get('data/' + f + '.json', 'no-cache');
+        // Keep CURRENT in step with js/seasons.js (tests/config.test.mjs checks).
+        var CURRENT = 2027, y = CURRENT;
+        try { y = Number(localStorage.getItem('sfl:season')) || CURRENT; } catch (e) {}
+        ['season', 'rankings-men', 'rankings-women'].forEach(function (f) {
+          p[y + '/' + f] = get('data/' + y + '/' + f + '.json', 'no-cache');
         });
         for (var k in p) p[k].catch(function () {});   // handled by data.js
         window.__sflPrefetch = p;
@@ -48,6 +51,8 @@
     <link rel="modulepreload" href="js/rankings.js" />
     <link rel="modulepreload" href="js/events.js" />
     <link rel="modulepreload" href="js/storage.js" />
+    <link rel="modulepreload" href="js/seasons.js" />
+    <link rel="modulepreload" href="js/picks.js" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -55,10 +60,9 @@
     <header class="nav">
       <a href="#/" class="nav__brand">
         <span class="nav__wave">🏄</span>
-        <span class="nav__title"
-          >Fantasy Surf League <span class="nav__year">2026</span></span
-        >
+        <span class="nav__title">Fantasy Surf League</span>
       </a>
+      <select id="seasonSelect" class="nav__season" aria-label="Season"><option>2027</option></select>
       <button class="nav__burger" id="navBurger" aria-label="Menu" aria-expanded="false" aria-controls="navLinks">
         &#9776;
       </button>

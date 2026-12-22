@@ -125,7 +125,7 @@ export const UI = {
 
   rankingsTable(data, cutoff = 0) {
     if (!data || data.length === 0) {
-      return `<div class="empty-state"><div class="empty-state__icon">🌊</div><div class="empty-state__title">No rankings data</div><div class="empty-state__desc">Update via Admin page.</div></div>`;
+      return `<div class="empty-state"><div class="empty-state__icon">🌊</div><div class="empty-state__title">No rankings yet</div><div class="empty-state__desc">They appear after the season's first event.</div></div>`;
     }
     const rows = data.map(s => `
       <tr class="${cutoff && s.rank <= cutoff ? 'row-top' : ''}${cutoff && s.rank === cutoff ? ' row-cut' : ''}">
@@ -167,10 +167,13 @@ export const UI = {
     if (!eventScores || eventScores.length === 0) return '';
     return eventScores.map(({ event, score }) => {
       const tableId = `evtable-${this.esc(event.id)}`;
+      const carried = score.carriedFrom
+        ? ` <span class="ev-section__carried" title="No picks for this event — these picks carried over">↺ ${this.esc(score.carriedFrom.type === 'season' ? 'season picks' : score.carriedFrom.name)}</span>`
+        : '';
       return `
         <div class="ev-section">
           <button type="button" class="ev-section__head" data-ev-toggle="${tableId}" aria-expanded="false">
-            <span class="ev-section__name">${this.esc(event.name)} ${this.typeBadge(event)}</span>
+            <span class="ev-section__name">${this.esc(event.name)} ${this.typeBadge(event)}${carried}</span>
             <span class="ev-section__pts">${score.total} pts</span>
             <span class="chev" aria-hidden="true">⌄</span>
           </button>
@@ -192,17 +195,28 @@ export const UI = {
     });
   },
 
+  /** "3d 4h" · "4h 12m" · "12m 05s" */
+  fmtDuration(ms) {
+    if (!(ms > 0)) return '0m';
+    const d = Math.floor(ms / 86400000);
+    const h = Math.floor((ms % 86400000) / 3600000);
+    const m = Math.floor((ms % 3600000) / 60000);
+    const s = Math.floor((ms % 60000) / 1000);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m ${String(s).padStart(2, '0')}s`;
+  },
+
   startCountdown(elementId, msRemaining, onExpire) {
     this.stopCountdown();
-    let remaining = msRemaining;
+    // Measured against the clock, so a phone that sleeps doesn't drift.
+    const end = Date.now() + msRemaining;
     const update = () => {
       const el = document.getElementById(elementId);
       if (!el) { this.stopCountdown(); return; }
+      const remaining = end - Date.now();
       if (remaining <= 0) { el.textContent = 'Locked'; this.stopCountdown(); if (onExpire) onExpire(); return; }
-      const m = Math.floor(remaining / 60000);
-      const s = Math.floor((remaining % 60000) / 1000);
-      el.textContent = `${m}m ${s.toString().padStart(2, '0')}s`;
-      remaining -= 1000;
+      el.textContent = this.fmtDuration(remaining);
     };
     update();
     this._countdownTimer = setInterval(update, 1000);

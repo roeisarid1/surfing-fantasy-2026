@@ -11,13 +11,38 @@ import { Data, sameData } from './data.js';
 import { Router }       from './router.js';
 import { UI }           from './ui.js';
 import { renderSeasonRace, shortEventName, SERIES_COLORS } from './chart.js';
+import { Picks }        from './picks.js';
+import { SEASONS, SEASON_YEARS, CURRENT_SEASON, selectedSeason, setSelectedSeason, dataPath } from './seasons.js';
 
 // Expose Scoring to UI helpers
 window._Scoring = Scoring;
 
 function setView(html) {
   UI.stopCountdown();
-  document.getElementById('app').innerHTML = html;
+  const y = selectedSeason();
+  const archive = y !== CURRENT_SEASON
+    ? `<div class="archive-bar">You're looking at the ${y} season. <button type="button" class="linklike" data-season="${CURRENT_SEASON}">Back to ${CURRENT_SEASON} →</button></div>`
+    : '';
+  document.getElementById('app').innerHTML = archive + html;
+}
+
+function switchSeason(year) {
+  setSelectedSeason(year);
+  const sel = document.getElementById('seasonSelect');
+  if (sel) sel.value = String(selectedSeason());
+  // A per-event picks page belongs to one season; go to the participant's hub.
+  const m = /^#\/picks\/([^/]+)\//.exec(location.hash);
+  if (m) Router.navigate('/predictions/' + m[1]); else refreshView();
+}
+
+const isPerEvent = data => data.season.format === 'per-event';
+const picksOfFor = data => Picks.resolver(data);
+const hasPicksFor = data => pid => Picks.hasAny(data, pid);
+const evTitle = ev => ev.type === 'season' ? 'Season picks — final world rankings' : ev.name;
+
+/** "Tue 24 Mar, 14:00" in the visitor's own time zone. */
+function fmtClose(ms) {
+  return new Date(ms).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 const LOADER = `<div class="loader" role="status" aria-label="Loading"><div class="loader__spinner"></div></div>`;
@@ -33,9 +58,10 @@ let _route = 0;
  */
 function showData(render, opts = {}) {
   const my = _route;
-  const cached = opts.fresh ? null : Data.peek();
+  const year = selectedSeason();
+  const cached = opts.fresh ? null : Data.peek(year);
   if (cached) render(cached); else setView(LOADER);
-  Data.load().then(fresh => {
+  Data.load(year).then(fresh => {
     if (my !== _route) return;
     if (cached && sameData(cached, fresh)) return;
     render(fresh);
@@ -80,72 +106,128 @@ function surferLine(s) {
 }
 
 /* ============================================================
+   Picks open — per-event seasons
+   ============================================================ */
+function pickedCount(data, ev) {
+  const mine = data.picks[ev.id] || {};
+  return data.participants.filter(p => mine[p.id]).length;
+}
+
+function picksOpenCard(data) {
+  if (!isPerEvent(data)) return '';
+  const open = Picks.openEvents(data.events).slice(0, 2);
+  if (open.length === 0) return '';
+  const now = Date.now();
+  const items = open.map(ev => {
+    const close = Picks.closesAt(ev, data.events);
+    const mine = data.picks[ev.id] || {};
+    const chips = data.participants.map(p => {
+      const has = !!mine[p.id];
+      return `<a class="chip${has ? ' chip--done' : ''}" href="#/picks/${UI.esc(p.id)}/${UI.esc(ev.id)}">${has ? '✓ ' : ''}${UI.esc(p.name)}</a>`;
+    }).join('');
+    return `
+      <div class="open-ev">
+        <div class="open-ev__head">
+          <span class="open-ev__name">${ev.type === 'season' ? '🏆 ' : ''}${UI.esc(evTitle(ev))}</span>
+          <span class="open-ev__close">${close ? `Closes ${fmtClose(close)} · <strong>${UI.fmtDuration(close - now)}</strong> left` : 'Closing time TBA'}</span>
+        </div>
+        <div class="chips">${chips || '<span class="text-dim small">No participants yet</span>'}</div>
+        <div class="open-ev__count">${pickedCount(data, ev)} of ${data.participants.length} picked · tap a name to make or change picks</div>
+      </div>`;
+  }).join('');
+  return `
+    <div class="card section-gap picks-open">
+      <div class="card-head"><h2>Picks are open</h2><a href="#/rules" class="text-dim small">How it works →</a></div>
+      ${items}
+    </div>`;
+}
+
+/** Before a season's first result: last season's champion, one tap from its final. */
+function hallOfFame(data) {
+  if (data.events.some(e => e.completed)) return '';
+  const prev = SEASONS[data.year - 1];
+  if (!prev?.champion) return '';
+  return `
+    <div class="hof section-gap">
+      <span class="hof__cup" aria-hidden="true">🏆</span>
+      <div class="hof__text">
+        <div class="hof__label">${prev.year} champion</div>
+        <div class="hof__name">${UI.esc(prev.champion.name)} <span class="hof__pts">${prev.champion.points} pts</span></div>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" data-season="${prev.year}">See the ${prev.year} final</button>
+    </div>`;
+}
+
+function leaderRow(row) {
+  return `
+    <div class="dash-leader-row">
+      ${UI.rankBadge(row.displayRank)}
+      <span class="dash-leader-row__name">${UI.esc(row.participant.name)}</span>
+      ${row.hasPredictions
+        ? `<span class="dash-leader-row__score">${row.total} pts</span>`
+        : `<span class="pill pill--gray">No picks</span>`}
+    </div>`;
+}
+
+/* ============================================================
    VIEW: DASHBOARD
    ============================================================ */
 function viewDashboard() {
   showData(data => {
     const { men, women } = data.rankings;
-    const events = data.events;
-    const completedEvents = events.filter(e => e.completed);
+    const { events, participants, year } = data;
     const seasonDone = Scoring.isSeasonComplete(events);
     const counts = competitionCounts(events);
-    const participants = data.participants;
-    const predictionsMap = data.predictions;
-
-    const hasEvents   = completedEvents.length > 0;
+    const hasEvents = events.some(e => e.completed);
     const leaderboard = hasEvents
-      ? Scoring.buildCumulativeLeaderboard(participants, predictionsMap, events)
+      ? Scoring.buildCumulativeLeaderboard(participants, picksOfFor(data), events, hasPicksFor(data))
       : [];
-    const submitted = participants.filter(p => predictionsMap[p.id]).length;
     const summary = seasonDone ? Scoring.buildSeasonSummary(leaderboard, events) : null;
 
-    const wslCards = `
-      <div class="grid-2">
-        <div class="card">
-          <h3 class="card-label">${seasonDone ? 'Final WSL ranking' : 'WSL ranking'} — Men</h3>
-          ${men.data.slice(0, 3).map(surferLine).join('') || '<span class="text-dim">No data</span>'}
-          <a href="#/standings" class="card-link">Full standings →</a>
-        </div>
-        <div class="card">
-          <h3 class="card-label">${seasonDone ? 'Final WSL ranking' : 'WSL ranking'} — Women</h3>
-          ${women.data.slice(0, 3).map(surferLine).join('') || '<span class="text-dim">No data</span>'}
-          <a href="#/standings" class="card-link">Full standings →</a>
-        </div>
+    const wslCard = (list, label) => `
+      <div class="card">
+        <h3 class="card-label">${seasonDone ? 'Final WSL ranking' : 'WSL ranking'} — ${label}</h3>
+        ${list.slice(0, 3).map(surferLine).join('') || `<span class="text-dim">${hasEvents ? 'No data' : 'Starts after the first event'}</span>`}
+        <a href="#/standings" class="card-link">Full standings →</a>
       </div>`;
+    const wslCards = `<div class="grid-2">${wslCard(men.data, 'Men')}${wslCard(women.data, 'Women')}</div>`;
 
     if (summary) {
-      setView(renderSeasonFinale(summary, leaderboard, counts) + wslCards);
+      setView(renderSeasonFinale(summary, leaderboard, counts, year) + wslCards);
       return;
     }
 
-    const topRows = hasEvents
-      ? leaderboard.slice(0, 5).map(row => `
-          <div class="dash-leader-row">
-            ${UI.rankBadge(row.displayRank)}
-            <span class="dash-leader-row__name">${UI.esc(row.participant.name)}</span>
-            ${row.hasPredictions
-              ? `<span class="dash-leader-row__score">${row.total} pts</span>`
-              : `<span class="pill pill--gray">No picks</span>`}
-          </div>`).join('')
-      : `<div class="empty-state empty-state--compact">
-           <div class="empty-state__icon">🌊</div>
-           <div class="empty-state__title">Season hasn't started yet</div>
-           <div class="empty-state__desc">Scores appear once the first event is completed.</div>
-         </div>`;
+    let picksStat;
+    if (isPerEvent(data)) {
+      const next = Picks.openEvents(events)[0];
+      picksStat = next
+        ? { value: `${pickedCount(data, next)}<span class="stat-card__of">/${participants.length}</span>`, label: `Picked · ${next.type === 'season' ? 'Season' : UI.esc(shortEventName(next))}` }
+        : { value: '—', label: 'Picks closed' };
+    } else {
+      picksStat = { value: participants.filter(p => data.predictions[p.id]).length, label: 'Picks submitted' };
+    }
 
-    document.getElementById('app').innerHTML = `
+    const first = Picks.competitions(events)[0];
+    const notStarted = `
+      <div class="empty-state empty-state--compact">
+        <div class="empty-state__icon">🌊</div>
+        <div class="empty-state__title">Season hasn't started yet</div>
+        <div class="empty-state__desc">${first ? `Scores appear after ${UI.esc(first.name)}${first.date ? ` (starts ${UI.fmtDate(first.date)})` : ''}.` : 'Scores appear once the first event is completed.'}</div>
+      </div>`;
+
+    setView(`
       <div class="page-header">
-        <h1>Fantasy Surf League 2026</h1>
-        <p>WSL Championship Tour · Season-long prediction league</p>
+        <h1>Fantasy Surf League ${year}</h1>
+        <p>WSL Championship Tour · ${isPerEvent(data) ? 'Season picks + fresh picks for every event' : 'Season-long prediction league'}</p>
       </div>
-
+      ${hallOfFame(data)}
+      ${picksOpenCard(data)}
       <div class="card-grid">
         <div class="stat-card"><div class="stat-card__value">${participants.length}</div><div class="stat-card__label">Participants</div></div>
-        <div class="stat-card"><div class="stat-card__value">${submitted}</div><div class="stat-card__label">Picks submitted</div></div>
+        <div class="stat-card"><div class="stat-card__value">${picksStat.value}</div><div class="stat-card__label">${picksStat.label}</div></div>
         <div class="stat-card"><div class="stat-card__value">${counts.done}<span class="stat-card__of">/${counts.total}</span></div><div class="stat-card__label">Events scored</div></div>
         <div class="stat-card"><div class="stat-card__value">${leaderboard[0]?.hasPredictions ? leaderboard[0].total : '—'}</div><div class="stat-card__label">Leading score</div></div>
       </div>
-
       <div class="card section-gap">
         <div class="card-head">
           <h2>Fantasy Leaderboard</h2>
@@ -158,14 +240,14 @@ function viewDashboard() {
               <div class="empty-state__desc">Add participants and submit picks to see rankings.</div>
               <a href="#/participants" class="btn btn-primary">Add Participants</a>
              </div>`
-          : topRows}
+          : hasEvents ? leaderboard.slice(0, 5).map(leaderRow).join('') : notStarted}
       </div>
       ${wslCards}
-    `;
+    `);
   });
 }
 
-function renderSeasonFinale(s, leaderboard, counts) {
+function renderSeasonFinale(s, leaderboard, counts, year) {
   const champ = s.champion;
   const podiumOrder = [s.podium[1], s.podium[0], s.podium[2]].filter(Boolean);
   const podium = podiumOrder.map(row => {
@@ -204,18 +286,13 @@ function renderSeasonFinale(s, leaderboard, counts) {
     }
   ].filter(Boolean);
 
-  const rest = leaderboard.slice(3).map(row => `
-    <div class="dash-leader-row">
-      ${UI.rankBadge(row.displayRank)}
-      <span class="dash-leader-row__name">${UI.esc(row.participant.name)}</span>
-      ${row.hasPredictions ? `<span class="dash-leader-row__score">${row.total} pts</span>` : `<span class="pill pill--gray">No picks</span>`}
-    </div>`).join('');
+  const rest = leaderboard.slice(3).map(leaderRow).join('');
 
   return `
     <section class="finale">
       <div class="finale__eyebrow">Season complete · ${counts.done} events + World Rankings bonus</div>
       <h1 class="finale__title">🏆 ${UI.esc(champ.participant.name)}</h1>
-      <p class="finale__sub">2026 Fantasy Surf League champion · <strong>${champ.total} pts</strong>${s.margin !== null ? ` · won by ${s.margin}` : ''}</p>
+      <p class="finale__sub">${year} Fantasy Surf League champion · <strong>${champ.total} pts</strong>${s.margin !== null ? ` · won by ${s.margin}` : ''}</p>
       <div class="podium">${podium}</div>
     </section>
 
@@ -242,42 +319,51 @@ function viewParticipants() {
   showData(data => {
     const isAdmin = Storage.isAdmin();
     const list = data.participants;
-    const predsMap = data.predictions;
+    const perEvent = isPerEvent(data);
+    const next = perEvent ? Picks.openEvents(data.events)[0] : null;
+    const nextLabel = next ? (next.type === 'season' ? 'Season picks' : shortEventName(next)) : '';
 
     const rows = list.map(p => {
-      const pred     = predsMap[p.id];
-      const locked   = Participants.isLocked(pred?.submittedAt);
-      const hasPicks = !!pred;
-      const statusPill = !hasPicks
-        ? `<span class="pill pill--gray">No picks</span>`
-        : locked
-          ? `<span class="pill pill--green">Locked in</span>`
-          : `<span class="pill pill--yellow">Editing</span>`;
+      let statusPill, action;
+      if (perEvent) {
+        const has = next && data.picks[next.id]?.[p.id];
+        statusPill = next
+          ? has
+            ? `<span class="pill pill--green">✓ ${UI.esc(nextLabel)}</span>`
+            : `<span class="pill pill--yellow">Needs picks · ${UI.esc(nextLabel)}</span>`
+          : '';
+        action = '🎯 Picks';
+      } else {
+        const pred = data.predictions[p.id];
+        const locked = Participants.isLocked(pred?.submittedAt);
+        statusPill = !pred
+          ? `<span class="pill pill--gray">No picks</span>`
+          : locked ? `<span class="pill pill--green">Locked in</span>` : `<span class="pill pill--yellow">Editing</span>`;
+        action = pred ? (locked ? '👁 View' : '✏️ Edit') : '+ Picks';
+      }
 
       return `
         <div class="participant-row" id="prow-${UI.esc(p.id)}">
           <div class="participant-row__name">${UI.esc(p.name)}</div>
           <div class="participant-row__meta">${statusPill}</div>
           <div class="participant-row__actions">
-            <a href="#/predictions/${UI.esc(p.id)}" class="btn btn-primary btn-sm">
-              ${hasPicks ? (locked ? '👁 View' : '✏️ Edit') : '+ Picks'}
-            </a>
+            <a href="#/predictions/${UI.esc(p.id)}" class="btn btn-primary btn-sm">${action}</a>
             ${isAdmin ? `<button class="btn btn-secondary btn-sm btn-rename" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">Rename</button>` : ''}
-            ${isAdmin ? `<button class="btn btn-danger btn-sm btn-delete" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}">✕</button>` : ''}
+            ${isAdmin ? `<button class="btn btn-danger btn-sm btn-delete" data-id="${UI.esc(p.id)}" data-name="${UI.esc(p.name)}" aria-label="Delete ${UI.esc(p.name)}">✕</button>` : ''}
           </div>
         </div>`;
     }).join('');
 
-    document.getElementById('app').innerHTML = `
+    setView(`
       <div class="page-header">
         <h1>Participants</h1>
-        <p>Manage league members and their pick submissions.</p>
+        <p>${perEvent ? 'Everyone in the league and where their picks stand.' : 'Manage league members and their pick submissions.'}</p>
       </div>
-      <div class="card" style="margin-bottom:24px">
+      <div class="card section-gap">
         <h3 class="card-label">Add participant</h3>
         <div class="form-row">
           <div class="form-group">
-            <input type="text" id="newName" placeholder="Enter name…" maxlength="40" />
+            <input type="text" id="newName" placeholder="Enter name…" maxlength="40" aria-label="New participant name" />
           </div>
           <button class="btn btn-primary" id="btnAdd">Add</button>
         </div>
@@ -289,12 +375,13 @@ function viewParticipants() {
             <div class="empty-state__desc">Add the first league member above.</div>
            </div>`
         : `<div id="participantList">${rows}</div>`}
-    `;
+    `);
 
     const doAdd = async () => {
       const input = document.getElementById('newName');
       const name  = input?.value.trim();
       if (!name) { UI.toast('Please enter a name'); return; }
+      if (list.some(p => p.name.trim().toLowerCase() === name.toLowerCase())) { UI.toast(`"${name}" is already in the league`); return; }
       input.value = '';
       await Participants.add(name);
       UI.toast(`"${name}" added!`);
@@ -311,9 +398,9 @@ function viewParticipants() {
         if (!row) return;
         row.querySelector('.participant-row__name').innerHTML = `
           <div class="inline-edit-form">
-            <input type="text" id="rename-${id}" value="${UI.esc(name)}" maxlength="40" />
-            <button class="btn btn-success btn-sm" id="saveRename-${id}">Save</button>
-            <button class="btn btn-secondary btn-sm" id="cancelRename-${id}">Cancel</button>
+            <input type="text" id="rename-${UI.esc(id)}" value="${UI.esc(name)}" maxlength="40" aria-label="New name" />
+            <button class="btn btn-success btn-sm" id="saveRename-${UI.esc(id)}">Save</button>
+            <button class="btn btn-secondary btn-sm" id="cancelRename-${UI.esc(id)}">Cancel</button>
           </div>`;
         document.getElementById(`rename-${id}`)?.focus();
         document.getElementById(`saveRename-${id}`)?.addEventListener('click', async () => {
@@ -334,139 +421,119 @@ function viewParticipants() {
 
     document.querySelectorAll('.btn-delete').forEach(btn => {
       btn.addEventListener('click', () => {
-        UI.confirm('Delete participant', `Remove "${btn.dataset.name}" and all their picks?`, async () => {
+        UI.confirm('Delete participant', `Remove "${btn.dataset.name}" and every pick they made, in every season?`, async () => {
           await Participants.delete(btn.dataset.id);
           UI.toast(`"${btn.dataset.name}" removed`);
           refreshView();
-        });
+        }, { confirmLabel: 'Delete', typeToConfirm: btn.dataset.name });
       });
     });
   });
 }
 
 /* ============================================================
-   VIEW: PREDICTION ENTRY
+   PICKS — the shared top-5 / top-3 editor
    ============================================================ */
-let _surferPool = null;
-function loadSurferPool() {
-  if (!_surferPool) {
-    _surferPool = Promise.all([
-      fetch('data/surfers-men.json', { cache: 'no-cache' }).then(r => r.json()),
-      fetch('data/surfers-women.json', { cache: 'no-cache' }).then(r => r.json())
-    ]).catch(e => { console.warn('Could not load surfer pool', e); _surferPool = null; return [[], []]; });
+const _surferPools = new Map();
+function loadSurferPool(year) {
+  if (!_surferPools.has(year)) {
+    const p = Promise.all([
+      fetch(dataPath(year, 'surfers-men'), { cache: 'no-cache' }).then(r => r.json()),
+      fetch(dataPath(year, 'surfers-women'), { cache: 'no-cache' }).then(r => r.json())
+    ]).catch(e => { console.warn('Could not load surfer pool', e); _surferPools.delete(year); return [[], []]; });
+    _surferPools.set(year, p);
   }
-  return _surferPool;
+  return _surferPools.get(year);
 }
 
-function viewPredictions(id) {
-  const pool = loadSurferPool();   // in parallel with the league data
-  showData(async data => renderPredictions(id, data, await pool), { fresh: true });
-}
+/**
+ * Renders a picks editor (or, when locked, a read-only view) into #app.
+ * opts: { heading, back, banner(), hint, men, women, pools:[men, women], locked,
+ *         chip(prefix, name, index) → html, saveNote, onSave(men, women), countdown, actions }
+ */
+function mountPicker(opts) {
+  const menPicks = [...opts.men];
+  const womenPicks = [...opts.women];
+  const { locked } = opts;
 
-function renderPredictions(id, data, [menPool, womenPool]) {
-  const participant = data.participants.find(p => p.id === id);
-  if (!participant) {
-    setView(`<div class="empty-state"><div class="empty-state__title">Participant not found</div><a href="#/participants" class="btn btn-primary" style="margin-top:16px">Back</a></div>`);
-    return;
-  }
-
-  const existing    = data.predictions[id] || null;
-  const locked      = Participants.isLocked(existing?.submittedAt);
-  const msRemaining = Participants.msUntilLock(existing?.submittedAt);
-
-  // Once picks are locked, show where each pick stands in the WSL ranking instead of the pool.
-  const standings = locked ? data.rankings : null;
-  const rankOf = (prefix, name) => {
-    const list = standings?.[prefix]?.data || [];
-    return list.find(s => s.name.trim().toLowerCase() === (name || '').trim().toLowerCase())?.rank || null;
-  };
-
-  let menPicks   = existing ? [...existing.men]   : ['','','','',''];
-  let womenPicks = existing ? [...existing.women] : ['','',''];
-
-  function buildLockBanner() {
-    if (!existing)  return `<div class="lock-banner lock-banner--open">🟢 Submit your picks. You'll have 1 hour to make changes.</div>`;
-    if (locked)     return `<div class="lock-banner lock-banner--locked">🔒 Picks are locked. No more edits allowed.</div>`;
-    return `<div class="lock-banner lock-banner--editing">⏳ Picks editable for <span id="lockCountdown" style="font-weight:800">…</span> more</div>`;
-  }
-
-  function buildPicker(pool, picks, prefix) {
-    const usedSet = new Set(picks.filter(Boolean).map(n => n.toLowerCase()));
-    const topN = prefix === 'men' ? 5 : 3;
-    const slots = picks.map((name, i) => {
-      const actual = locked && name ? rankOf(prefix, name) : null;
-      const chip = !locked || !name ? '' : actual
-        ? `<span class="pill ${actual === i + 1 ? 'pill--green' : actual <= topN ? 'pill--yellow' : 'pill--gray'}" title="WSL ranking">WSL #${actual}</span>`
-        : `<span class="pill pill--gray">unranked</span>`;
-      return `
+  function slotsFor(prefix, picks) {
+    return picks.map((name, i) => `
       <div class="slot ${name ? 'slot--filled' : ''}" data-slot="${i}" data-prefix="${prefix}">
-        <span class="slot__rank">${UI.ordinal(i+1)}</span>
+        <span class="slot__rank">${UI.ordinal(i + 1)}</span>
         ${name
-          ? `<span class="slot__name">${UI.esc(name)}</span>${chip}
+          ? `<span class="slot__name">${UI.esc(name)}</span>${locked && opts.chip ? opts.chip(prefix, name, i) : ''}
              ${!locked ? `<button class="slot__clear" data-slot="${i}" data-prefix="${prefix}" title="Clear" aria-label="Clear ${UI.esc(name)}">×</button>` : ''}`
           : `<span class="slot__empty">— pick surfer —</span>`}
-      </div>`;
-    }).join('');
+      </div>`).join('');
+  }
 
+  function picker(pool, picks, prefix) {
+    const title = prefix === 'men' ? '🏄 Men — Top 5' : '🏄‍♀️ Women — Top 3';
     if (locked) {
       return `
-      <div class="picker-slots picker-slots--locked">
-        <h3>${prefix === 'men' ? '🏄 Men — Top 5' : '🏄‍♀️ Women — Top 3'}</h3>
-        <div id="${prefix}-slots">${slots}</div>
-      </div>`;
+        <div class="picker-slots picker-slots--locked">
+          <h3>${title}</h3>
+          <div id="${prefix}-slots">${slotsFor(prefix, picks)}</div>
+        </div>`;
     }
-
-    const poolItems = pool.map(s => {
-      const used = usedSet.has(s.name.toLowerCase());
-      return `<div class="pool-item ${used ? 'pool-item--used' : ''}" data-name="${UI.esc(s.name)}" data-prefix="${prefix}">
+    const used = new Set(picks.filter(Boolean).map(n => n.toLowerCase()));
+    const poolItems = pool.map(s => `
+      <button type="button" class="pool-item ${used.has(s.name.toLowerCase()) ? 'pool-item--used' : ''}" data-name="${UI.esc(s.name)}" data-prefix="${prefix}" ${used.has(s.name.toLowerCase()) ? 'disabled' : ''}>
         <span class="surfer">${UI.flag(s.country)}${UI.esc(s.name)}</span>
         <span class="text-dim small">${UI.esc(s.country)}</span>
-      </div>`;
-    }).join('');
-
+      </button>`).join('');
     return `
       <div class="picker-layout">
         <div class="picker-slots">
-          <h3>${prefix === 'men' ? '🏄 Men — Top 5' : '🏄‍♀️ Women — Top 3'}</h3>
-          <div id="${prefix}-slots">${slots}</div>
+          <h3>${title}</h3>
+          <div id="${prefix}-slots">${slotsFor(prefix, picks)}</div>
         </div>
         <div class="picker-pool">
-          <h3>Surfer Pool</h3>
-          <div class="pool-list" id="${prefix}-pool">${poolItems}</div>
+          <h3>Surfer pool</h3>
+          <input type="search" class="pool-search" data-prefix="${prefix}" placeholder="Search…" aria-label="Search ${prefix === 'men' ? 'men' : 'women'}" />
+          <div class="pool-list" id="${prefix}-pool">${poolItems || '<p class="text-dim small">No surfers loaded</p>'}</div>
         </div>
       </div>`;
   }
 
   function render() {
+    // Keep what was typed in the search boxes across re-renders.
+    const q = {};
+    document.querySelectorAll('.pool-search').forEach(i => { q[i.dataset.prefix] = i.value; });
     setView(`
-      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap">
-        <a href="#/participants" class="btn btn-secondary btn-sm">← Back</a>
-        <h1 style="font-size:22px;font-weight:800">${UI.esc(participant.name)}'s Picks</h1>
+      <div class="picks-top">
+        <a href="${opts.back}" class="btn btn-secondary btn-sm">← Back</a>
+        <h1 class="picks-top__title">${opts.heading}</h1>
       </div>
-      ${buildLockBanner()}
-      ${locked ? `<p class="hint">Next to each pick: its place in the WSL ranking. Green = exactly where you put it · amber = inside the top 5 (men) / top 3 (women) · grey = outside.</p>` : ''}
-      ${buildPicker(menPool, menPicks, 'men')}
+      ${opts.banner()}
+      ${opts.hint ? `<p class="hint">${opts.hint}</p>` : ''}
+      ${!locked && opts.actions ? `<div class="picks-actions">${opts.actions}</div>` : ''}
+      ${picker(opts.pools[0], menPicks, 'men')}
       <div class="divider"></div>
-      ${buildPicker(womenPool, womenPicks, 'women')}
+      ${picker(opts.pools[1], womenPicks, 'women')}
       ${locked ? '' : `
-        <div style="margin-top:24px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-          <button class="btn btn-primary" id="btnSave">💾 Save Picks</button>
-          <span style="font-size:13px;color:var(--text-dim)">
-            ${existing ? 'Updates locked after 1-hour window.' : 'Saving starts your 1-hour edit window.'}
-          </span>
+        <div class="picks-save">
+          <button class="btn btn-primary" id="btnSave">💾 Save picks</button>
+          <span class="text-dim small">${opts.saveNote}</span>
         </div>`}
     `);
-
-    if (!locked) attachPickerListeners();
-    if (!locked && existing && msRemaining > 0) {
-      UI.startCountdown('lockCountdown', msRemaining, () => {
-        UI.toast('Picks are now locked!');
-        refreshView();
-      });
-    }
+    if (locked) return;
+    document.querySelectorAll('.pool-search').forEach(i => {
+      if (q[i.dataset.prefix]) { i.value = q[i.dataset.prefix]; filter(i); }
+      i.addEventListener('input', () => filter(i));
+    });
+    attach();
+    if (opts.countdown) UI.startCountdown('lockCountdown', opts.countdown.ms(), opts.countdown.onExpire);
   }
 
-  function attachPickerListeners() {
+  function filter(input) {
+    const term = input.value.trim().toLowerCase();
+    document.querySelectorAll(`#${input.dataset.prefix}-pool .pool-item`).forEach(el => {
+      el.hidden = !!term && !el.dataset.name.toLowerCase().includes(term);
+    });
+  }
+
+  function attach() {
     document.querySelectorAll('.pool-item:not(.pool-item--used)').forEach(item => {
       item.addEventListener('click', () => {
         const picks = item.dataset.prefix === 'men' ? menPicks : womenPicks;
@@ -476,23 +543,30 @@ function renderPredictions(id, data, [menPool, womenPool]) {
         render();
       });
     });
-
     document.querySelectorAll('.slot__clear').forEach(btn => {
       btn.addEventListener('click', e => {
         e.stopPropagation();
-        if (btn.dataset.prefix === 'men') menPicks[parseInt(btn.dataset.slot)] = '';
-        else womenPicks[parseInt(btn.dataset.slot)] = '';
+        (btn.dataset.prefix === 'men' ? menPicks : womenPicks)[parseInt(btn.dataset.slot)] = '';
         render();
       });
     });
-
+    document.querySelectorAll('[data-fill]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const src = opts.fills?.[btn.dataset.fill];
+        if (!src) return;
+        src.men.forEach((n, i) => { if (i < menPicks.length) menPicks[i] = n || ''; });
+        src.women.forEach((n, i) => { if (i < womenPicks.length) womenPicks[i] = n || ''; });
+        render();
+        UI.toast('Copied — change anything, then save');
+      });
+    });
     document.getElementById('btnSave')?.addEventListener('click', async () => {
-      if (menPicks.filter(Boolean).length < 5)   { UI.toast('Please fill all 5 men\'s picks');   return; }
-      if (womenPicks.filter(Boolean).length < 3)  { UI.toast('Please fill all 3 women\'s picks'); return; }
+      if (menPicks.filter(Boolean).length < 5)  { UI.toast('Please fill all 5 men\'s picks');   return; }
+      if (womenPicks.filter(Boolean).length < 3) { UI.toast('Please fill all 3 women\'s picks'); return; }
       const btn = document.getElementById('btnSave');
       btn.disabled = true;
       try {
-        await Participants.savePredictions(id, menPicks, womenPicks);
+        await opts.onSave([...menPicks], [...womenPicks]);
         UI.toast('✅ Picks saved!');
       } catch (e) {
         UI.toast('❌ ' + e.message);
@@ -504,6 +578,204 @@ function renderPredictions(id, data, [menPool, womenPool]) {
   render();
 }
 
+const rankIn = (list, name) =>
+  (list || []).find(s => s.name.trim().toLowerCase() === (name || '').trim().toLowerCase())?.rank || null;
+
+/** Chip for a locked pick: its points once scored, else where the surfer stands now. */
+function pickChip(score, liveList, topN) {
+  return (prefix, name, i) => {
+    if (score) {
+      const p = score[prefix][i];
+      const cls = Scoring.classify(p.points, p.maxPoints);
+      return `<span class="pill ${cls === 'full' ? 'pill--green' : cls === 'partial' ? 'pill--yellow' : 'pill--gray'}">${p.actualRank ? `#${p.actualRank} · ` : ''}${p.points} pts</span>`;
+    }
+    const rank = rankIn(liveList?.[prefix], name);
+    if (!rank) return liveList ? `<span class="pill pill--gray">—</span>` : '';
+    const n = topN[prefix];
+    return `<span class="pill ${rank === i + 1 ? 'pill--green' : rank <= n ? 'pill--yellow' : 'pill--gray'}" title="Where they stand now">#${rank}</span>`;
+  };
+}
+
+/* ============================================================
+   VIEW: PICKS — a participant's page
+   ============================================================ */
+function viewPredictions(id) {
+  const year = selectedSeason();
+  const pool = loadSurferPool(year);   // in parallel with the league data
+  showData(async data => {
+    if (isPerEvent(data)) renderPicksHub(id, data);
+    else renderClassicPicks(id, data, await pool);
+  }, { fresh: true });
+}
+
+function notFound(msg, back = '#/participants') {
+  setView(`<div class="empty-state"><div class="empty-state__title">${msg}</div><a href="${back}" class="btn btn-primary">Back</a></div>`);
+}
+
+/** 'classic' (2026): one set of picks for the season, editable for an hour after the first save. */
+function renderClassicPicks(id, data, pools) {
+  const participant = data.participants.find(p => p.id === id);
+  if (!participant) { notFound('Participant not found'); return; }
+
+  const existing = data.predictions[id] || null;
+  const locked = Participants.isLocked(existing?.submittedAt);
+  const ms = () => Participants.msUntilLock(existing?.submittedAt);
+  const ranks = { men: data.rankings.men.data, women: data.rankings.women.data };
+
+  mountPicker({
+    heading: `${UI.esc(participant.name)}'s picks`,
+    back: '#/participants',
+    banner: () => !existing
+      ? `<div class="lock-banner lock-banner--open"><span>🟢 Submit your picks. You'll have 1 hour to make changes.</span></div>`
+      : locked
+        ? `<div class="lock-banner lock-banner--locked"><span>🔒 Picks are locked. No more edits allowed.</span></div>`
+        : `<div class="lock-banner lock-banner--editing"><span>⏳ Picks editable for <strong id="lockCountdown">…</strong> more</span></div>`,
+    hint: locked ? 'Next to each pick: its place in the WSL ranking. Green = exactly where you put it · amber = inside the top 5 (men) / top 3 (women) · grey = outside.' : '',
+    men: existing ? existing.men : ['', '', '', '', ''],
+    women: existing ? existing.women : ['', '', ''],
+    pools,
+    locked,
+    chip: pickChip(null, ranks, { men: 5, women: 3 }),
+    saveNote: existing ? 'Updates lock after the 1-hour window.' : 'Saving starts your 1-hour edit window.',
+    onSave: (men, women) => Participants.savePredictions(id, men, women),
+    countdown: existing && ms() > 0 ? { ms, onExpire: () => { UI.toast('Picks are now locked!'); refreshView(); } } : null
+  });
+}
+
+/** 'per-event': every event of the season with this participant's state in it. */
+function renderPicksHub(id, data) {
+  const participant = data.participants.find(p => p.id === id);
+  if (!participant) { notFound('Participant not found'); return; }
+  const { events } = data;
+  const picksOf = picksOfFor(data);
+  const bonus = events.find(e => e.type === 'season');
+  const list = [bonus, ...events.filter(e => e.type !== 'season')].filter(Boolean);
+  const now = Date.now();
+  const soonest = new Set(Picks.openEvents(events, now).slice(0, 2).map(e => e.id));
+
+  const rows = list.map(ev => {
+    const doc = data.picks[ev.id]?.[id];
+    const open = Picks.isOpen(ev, events);
+    const close = Picks.closesAt(ev, events);
+    let state;
+    if (ev.status === 'canceled') {
+      state = `<span class="pill pill--gray">Canceled</span>`;
+    } else if (ev.completed) {
+      const used = picksOf(id, ev);
+      const sc = Scoring.scoreParticipantForEvent(used, ev);
+      state = used
+        ? `<strong class="hub-row__pts">${sc.total} pts</strong>${used.carriedFrom ? `<span class="text-dim small">carried from ${UI.esc(shortEventName(used.carriedFrom))}</span>` : ''}`
+        : `<span class="pill pill--gray">No picks</span>`;
+    } else if (open) {
+      state = `${doc ? `<span class="pill pill--green">✓ Picked</span>` : `<span class="pill ${soonest.has(ev.id) ? 'pill--yellow' : 'pill--gray'}">Not picked</span>`}
+               ${close ? `<span class="text-dim small">closes in ${UI.fmtDuration(close - now)}</span>` : ''}`;
+    } else {
+      const used = picksOf(id, ev);
+      state = used
+        ? used.carriedFrom
+          ? `<span class="pill pill--gray">Carried from ${UI.esc(shortEventName(used.carriedFrom))}</span>`
+          : `<span class="pill pill--blue">🔒 Locked in</span>`
+        : `<span class="pill pill--gray">Missed</span>`;
+    }
+    const when = ev.type === 'season' ? 'Scored when the season ends' : UI.fmtDate(ev.date);
+    return `
+      <a class="hub-row${ev.status === 'canceled' ? ' hub-row--canceled' : ''}${ev.type === 'season' ? ' hub-row--bonus' : ''}" href="#/picks/${UI.esc(id)}/${UI.esc(ev.id)}">
+        <span class="hub-row__main">
+          <span class="hub-row__name">${ev.type === 'season' ? '🏆 ' : ''}${UI.esc(evTitle(ev))}</span>
+          <span class="hub-row__date">${when}</span>
+        </span>
+        <span class="hub-row__state">${state}</span>
+        <span class="leaderboard-row__chevron" aria-hidden="true">›</span>
+      </a>`;
+  }).join('');
+
+  setView(`
+    <div class="picks-top">
+      <a href="#/participants" class="btn btn-secondary btn-sm">← Back</a>
+      <h1 class="picks-top__title">${UI.esc(participant.name)}'s picks · ${data.year}</h1>
+    </div>
+    <p class="hint">Season picks are scored once, against the final world rankings. Every event gets its own picks, which close 12 hours before the event window opens.${data.season.carryOver ? ' Miss one and your previous picks count.' : ''}</p>
+    <div class="hub">${rows}</div>
+  `);
+}
+
+function viewEventPicks(id, eid) {
+  const year = selectedSeason();
+  const pool = loadSurferPool(year);
+  showData(async data => renderEventPicks(id, eid, data, await pool), { fresh: true });
+}
+
+function renderEventPicks(id, eid, data, pools) {
+  if (!isPerEvent(data)) { Router.navigate('/predictions/' + id); return; }
+  const participant = data.participants.find(p => p.id === id);
+  const ev = data.events.find(e => e.id === eid);
+  if (!participant || !ev) { notFound('Not found', `#/predictions/${UI.esc(id)}`); return; }
+
+  const { events } = data;
+  const doc = data.picks[eid]?.[id] || null;
+  const open = Picks.isOpen(ev, events);
+  const close = Picks.closesAt(ev, events);
+  const used = open ? null : Picks.resolver(data)(id, ev);
+  const isSeason = ev.type === 'season';
+
+  // Quick fills: this participant's latest earlier picks, and their season picks.
+  const fills = {};
+  const actions = [];
+  if (!isSeason) {
+    const earlier = Picks.competitions(events).filter(e => (e.order || 0) < (ev.order || 0)).reverse();
+    const last = earlier.map(e => ({ e, d: data.picks[e.id]?.[id] })).find(x => x.d);
+    if (last) { fills.last = last.d; actions.push(`<button type="button" class="btn btn-secondary btn-sm" data-fill="last">↺ Copy my ${UI.esc(shortEventName(last.e))} picks</button>`); }
+    const s = events.find(e => e.type === 'season');
+    const sd = s && data.picks[s.id]?.[id];
+    if (sd) { fills.season = sd; actions.push(`<button type="button" class="btn btn-secondary btn-sm" data-fill="season">↺ Copy my season picks</button>`); }
+  }
+
+  const shown = open ? doc : used;
+  const score = ev.completed && used ? Scoring.scoreParticipantForEvent(used, ev) : null;
+  // While an event runs, its partial placings; for the season, the live ranking.
+  const live = isSeason
+    ? { men: data.rankings.men.data, women: data.rankings.women.data }
+    : (ev.men?.length || ev.women?.length) ? { men: ev.men, women: ev.women } : null;
+
+  const what = isSeason ? 'the final world ranking' : `the results of ${UI.esc(ev.name)}`;
+  const banner = () => {
+    if (open) {
+      const when = close ? ` until <strong>${fmtClose(close)}</strong> (<span id="lockCountdown">…</span> left)` : '';
+      return doc
+        ? `<div class="lock-banner lock-banner--editing"><span>✏️ Saved. You can still change these${when}.</span></div>`
+        : `<div class="lock-banner lock-banner--open"><span>🟢 Predict ${what}: men's top 5 and women's top 3. Open${when}.</span></div>`;
+    }
+    if (!used) return `<div class="lock-banner lock-banner--locked"><span>🔒 Picks are closed — none were made for this one.</span></div>`;
+    if (used.carriedFrom) return `<div class="lock-banner lock-banner--locked"><span>🔒 Picks are closed. None were made for this event, so the ${UI.esc(evTitle(used.carriedFrom))} picks count.</span></div>`;
+    return `<div class="lock-banner lock-banner--locked"><span>🔒 Picks are locked in.</span></div>`;
+  };
+
+  mountPicker({
+    heading: `${UI.esc(participant.name)} · ${isSeason ? '🏆 Season picks' : UI.esc(ev.name)}`,
+    back: `#/predictions/${UI.esc(id)}`,
+    banner,
+    hint: !open && (score || live)
+      ? score ? 'Next to each pick: where the surfer finished and the points it earned.' : 'Next to each pick: where the surfer stands right now.'
+      : isSeason && open ? 'Scored once, after the last event, against the final WSL world rankings — exact spots are worth up to 40 points.' : '',
+    men: shown ? shown.men : ['', '', '', '', ''],
+    women: shown ? shown.women : ['', '', ''],
+    pools,
+    locked: !open,
+    chip: pickChip(score, live, { men: isSeason ? 5 : 8, women: isSeason ? 3 : 4 }),
+    actions: actions.join(''),
+    fills,
+    saveNote: close ? `You can change your picks until ${fmtClose(close)}.` : 'You can change your picks until the event starts.',
+    onSave: async (men, women) => {
+      // Check the deadline against fresh data, not the page as it was drawn.
+      const fresh = await Data.load(data.year, { force: true });
+      const now = fresh.events.find(e => e.id === eid);
+      if (!now || !Picks.isOpen(now, fresh.events)) throw new Error('Picks for this event have closed');
+      await Participants.saveEventPicks(data.year, eid, id, men, women);
+    },
+    countdown: open && close ? { ms: () => close - Date.now(), onExpire: () => { UI.toast('Picks are now closed'); refreshView(); } } : null
+  });
+}
+
 /* ============================================================
    VIEW: STANDINGS
    ============================================================ */
@@ -511,12 +783,11 @@ function viewStandings() { showData(renderStandings); }
 
 function renderStandings(data) {
   const { men, women } = data.rankings;
-  const events = data.events;
-  const seasonDone = Scoring.isSeasonComplete(events);
+  const seasonDone = Scoring.isSeasonComplete(data.events);
 
   setView(`
     <div class="page-header">
-      <h1>WSL Rankings 2026</h1>
+      <h1>WSL Rankings ${data.year}</h1>
       <p>${seasonDone ? 'Final' : 'Current'} Championship Tour standings — these decide the Season Bonus${seasonDone ? '' : ' at the end of the year'}.</p>
     </div>
     ${men.source === 'override' || women.source === 'override'
@@ -541,9 +812,9 @@ function renderStandings(data) {
 function viewEvents() { showData(renderEvents); }
 
 function renderEvents(data) {
-  const events = data.events;
-  const participants = data.participants;
-  const predictionsMap = data.predictions;
+  const { events, participants } = data;
+  const picksOf = picksOfFor(data);
+  const perEvent = isPerEvent(data);
 
   if (events.length === 0) {
     setView(`
@@ -551,13 +822,13 @@ function renderEvents(data) {
       <div class="empty-state">
         <div class="empty-state__icon">🏆</div>
         <div class="empty-state__title">No events yet</div>
-        <div class="empty-state__desc">Add events via the Admin page once competitions are completed.</div>
-        <a href="#/admin" class="btn btn-primary">Go to Admin</a>
+        <div class="empty-state__desc">The calendar appears here once WSL publishes it.</div>
       </div>`);
     return;
   }
 
   const counts = competitionCounts(events);
+  const now = Date.now();
 
   const eventCards = events.map(event => {
     const typeBadge = UI.typeBadge(event);
@@ -567,6 +838,13 @@ function renderEvents(data) {
     const live = event.status === 'live' || event.status === 'on';
 
     if (!event.completed) {
+      let picksLine = '';
+      if (perEvent && event.status !== 'canceled') {
+        const close = Picks.closesAt(event, events);
+        picksLine = Picks.isOpen(event, events, now)
+          ? `<div class="event-card__picks">🎯 Picks close ${close ? `${fmtClose(close)} · ${UI.fmtDuration(close - now)} left` : 'when the event starts'} · <strong>${pickedCount(data, event)}/${participants.length}</strong> picked</div>`
+          : `<div class="event-card__picks">🔒 Picks closed</div>`;
+      }
       return `
         <div class="event-card event-card--pending${event.status === 'canceled' ? ' event-card--canceled' : ''}${live ? ' event-card--live' : ''}">
           <div class="event-card__head">
@@ -574,16 +852,16 @@ function renderEvents(data) {
             ${typeBadge} ${statusBadge}
             ${dateStr ? `<span class="event-card__date">${dateStr}</span>` : ''}
           </div>
+          ${picksLine}
         </div>`;
     }
 
-    // Build per-participant scores for this event
     const eventRows = participants.map(p => {
-      const pred  = predictionsMap[p.id] || null;
+      const pred  = picksOf(p.id, event);
       const score = Scoring.scoreParticipantForEvent(pred, event);
-      return { participant: p, score, hasPredictions: !!pred };
+      return { participant: p, score, hasPredictions: !!pred, carried: pred?.carriedFrom || null };
     });
-    eventRows.sort((a, b) => b.score.total - a.score.total);
+    eventRows.sort((a, b) => b.score.total - a.score.total || a.participant.name.localeCompare(b.participant.name));
 
     let displayRank = 1;
     eventRows.forEach((row, i) => {
@@ -591,12 +869,13 @@ function renderEvents(data) {
       row.displayRank = displayRank;
     });
 
+    const sum = list => list.reduce((s, p) => s + p.points, 0);
     const scoreRows = eventRows.map(row => `
       <button type="button" class="leaderboard-row leaderboard-row--flat" data-eid="${UI.esc(event.id)}" data-pid="${UI.esc(row.participant.id)}" aria-expanded="false" ${row.hasPredictions ? '' : 'disabled'}>
         <span class="leaderboard-row__rank">${UI.rankBadge(row.displayRank)}</span>
         <span class="leaderboard-row__name">${UI.esc(row.participant.name)}</span>
         ${row.hasPredictions
-          ? `<span class="split">Men ${row.score.men.reduce((s,p)=>s+p.points,0)} · Women ${row.score.women.reduce((s,p)=>s+p.points,0)}</span>`
+          ? `<span class="split">Men ${sum(row.score.men)} · Women ${sum(row.score.women)}${row.carried ? ` · <span title="No picks for this event — ${UI.esc(evTitle(row.carried))} picks counted">carried</span>` : ''}</span>`
           : `<span class="pill pill--gray">No picks</span>`}
         <span class="leaderboard-row__score">${row.hasPredictions ? row.score.total : '—'}</span>
         <span class="leaderboard-row__pts-label">pts</span>
@@ -608,8 +887,8 @@ function renderEvents(data) {
     // WSL awards tied placings (1, 2, 3, 3, 5, 5, 5, 5, 9, …), so these cut-offs
     // are the scoring tiers rather than a fixed head count — men can show eight
     // names and women four. Scoring.js collapses the same tiers.
-    const topMen = (event.men || []).filter(s => s.rank <= 5).sort((a,b) => a.rank - b.rank);
-    const topWomen = (event.women || []).filter(s => s.rank <= 3).sort((a,b) => a.rank - b.rank);
+    const topMen = (event.men || []).filter(s => s.rank <= 5).sort((a, b) => a.rank - b.rank);
+    const topWomen = (event.women || []).filter(s => s.rank <= 3).sort((a, b) => a.rank - b.rank);
 
     const podiumCol = (surfers, label) => surfers.length === 0 ? '' : `
       <div class="podium-col">
@@ -642,7 +921,7 @@ function renderEvents(data) {
 
   setView(`
     <div class="page-header">
-      <h1>Events</h1>
+      <h1>Events ${data.year}</h1>
       <p>${counts.done} of ${counts.total} competitions scored${Scoring.isSeasonComplete(events) ? ' · Season Bonus scored' : ''}. Open an event to see who scored what.</p>
     </div>
     ${eventCards}
@@ -650,7 +929,6 @@ function renderEvents(data) {
 
   UI.bindToggles(document.getElementById('app'));
 
-  // Attach click handlers for per-pick breakdown
   document.querySelectorAll('[data-eid][data-pid]').forEach(rowEl => {
     rowEl.addEventListener('click', () => {
       const eid = rowEl.dataset.eid;
@@ -658,7 +936,6 @@ function renderEvents(data) {
       const bdEl = document.getElementById(`ebd-${eid}-${pid}`);
       if (!bdEl) return;
       const isOpen = rowEl.classList.contains('open');
-      // Close all in this event card
       rowEl.closest('.event-card').querySelectorAll('.leaderboard-row.open').forEach(r => {
         r.classList.remove('open');
         r.setAttribute('aria-expanded', 'false');
@@ -669,10 +946,8 @@ function renderEvents(data) {
         rowEl.classList.add('open');
         rowEl.setAttribute('aria-expanded', 'true');
         bdEl.hidden = false;
-        const event   = events.find(e => e.id === eid);
-        const pred    = predictionsMap[pid];
-        const score   = Scoring.scoreParticipantForEvent(pred, event);
-        bdEl.innerHTML = UI.breakdownTable(score);
+        const event = events.find(e => e.id === eid);
+        bdEl.innerHTML = UI.breakdownTable(Scoring.scoreParticipantForEvent(picksOf(pid, event), event));
       }
     });
   });
@@ -683,35 +958,33 @@ function renderEvents(data) {
    ============================================================ */
 function viewLeaderboard() {
   showData(data => {
-    const events = data.events;
+    const { events, participants } = data;
     const completedEvents = events.filter(e => e.completed);
     const seasonDone = Scoring.isSeasonComplete(events);
-    const participants = data.participants;
-    const predictionsMap = data.predictions;
 
     if (completedEvents.length === 0) {
-      document.getElementById('app').innerHTML = `
-        <div class="page-header"><h1>Fantasy Leaderboard</h1></div>
+      setView(`
+        <div class="page-header"><h1>Fantasy Leaderboard ${data.year}</h1></div>
         <div class="empty-state">
           <div class="empty-state__icon">🌊</div>
           <div class="empty-state__title">Season hasn't started yet</div>
           <div class="empty-state__desc">Scores appear once the first event is completed.</div>
           <a href="#/events" class="btn btn-primary">View Events</a>
-        </div>`;
+        </div>`);
       return;
     }
 
-    const leaderboard = Scoring.buildCumulativeLeaderboard(participants, predictionsMap, events);
+    const leaderboard = Scoring.buildCumulativeLeaderboard(participants, picksOfFor(data), events, hasPicksFor(data));
 
     if (leaderboard.length === 0) {
-      document.getElementById('app').innerHTML = `
-        <div class="page-header"><h1>Fantasy Leaderboard</h1></div>
+      setView(`
+        <div class="page-header"><h1>Fantasy Leaderboard ${data.year}</h1></div>
         <div class="empty-state">
           <div class="empty-state__icon">🏆</div>
           <div class="empty-state__title">No participants yet</div>
           <div class="empty-state__desc">Add participants and submit picks to see scores.</div>
           <a href="#/participants" class="btn btn-primary">Add Participants</a>
-        </div>`;
+        </div>`);
       return;
     }
 
@@ -771,9 +1044,9 @@ function viewLeaderboard() {
         </div>
       </div>`;
 
-    document.getElementById('app').innerHTML = `
+    setView(`
       <div class="page-header">
-        <h1>${seasonDone ? 'Final Standings' : 'Fantasy Leaderboard'}</h1>
+        <h1>${seasonDone ? `Final Standings ${data.year}` : `Fantasy Leaderboard ${data.year}`}</h1>
         <p>${seasonDone ? 'Season complete — ' : ''}Cumulative score across ${completedEvents.length} scored event${completedEvents.length !== 1 ? 's' : ''}${seasonDone ? ' (including the World Rankings bonus)' : ''}</p>
       </div>
       <div class="lb-list section-gap">${rows}</div>
@@ -783,7 +1056,7 @@ function viewLeaderboard() {
           <div class="card-head"><h2>Season race</h2><span class="text-dim small">Cumulative points after each event</span></div>
           <div id="raceChart"></div>
         </div>` : ''}
-      ${matrix}`;
+      ${matrix}`);
 
     const chartHost = document.getElementById('raceChart');
     if (chartHost) renderSeasonRace(chartHost, race, colorOf);
@@ -814,133 +1087,81 @@ function viewLeaderboard() {
 }
 
 /* ============================================================
-   VIEW: RULES
+   VIEW: RULES — tables come straight from scoring.js, so they can't drift
    ============================================================ */
+function scoreTable(matrix, rows) {
+  const cols = matrix[0].length;
+  const head = Array.from({ length: cols }, (_, i) =>
+    i === 0 ? 'Exact' : `Off by ${i}${i === cols - 1 ? '+' : ''}`);
+  return `
+    <div class="table-wrap rules-table"><table class="score-table">
+      <thead><tr><th>Predicted</th>${head.map(h => `<th class="num">${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(([label, idx]) => `
+        <tr><td>${label}</td>${matrix[idx].map((v, i) => `<td class="num${i === 0 ? ' score-table__exact' : ''}${v === 0 ? ' score-table__zero' : ''}">${v}</td>`).join('')}</tr>`).join('')}
+      </tbody>
+    </table></div>`;
+}
+
+function tierTable(label, rows) {
+  return `
+    <div class="table-wrap rules-table"><table class="score-table">
+      <thead><tr><th>${label}</th><th class="num">Scoring tier</th></tr></thead>
+      <tbody>${rows.map(([a, b]) => `<tr><td>${a}</td><td class="num${b === 'outside' ? ' score-table__zero' : ' score-table__exact'}">${b}</td></tr>`).join('')}</tbody>
+    </table></div>`;
+}
+
 function viewRules() {
-  const tdL = `style="padding:6px 0;border-bottom:1px solid var(--border)"`;
-  const tdR = `style="text-align:right;font-weight:700;color:var(--accent);padding:6px 0;border-bottom:1px solid var(--border)"`;
-  const tdLl = `style="padding:6px 0"`;
-  const tdRl = `style="text-align:right;font-weight:700;color:var(--text-dim);padding:6px 0"`;
-  const tdRlg = `style="text-align:right;font-weight:700;color:var(--accent);padding:6px 0"`;
-  const h3 = `style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);margin-bottom:10px"`;
+  const year = selectedSeason();
+  const cfg = SEASONS[year];
+  const perEvent = cfg.format === 'per-event';
+  const eventMen = [['🎯 1st', 0], ['2nd', 1], ['3rd & 4th', 2], ['5th', 4]];
+  const eventWomen = [['🎯 1st', 0], ['2nd', 1], ['3rd', 2]];
+  const seasonMen = [['🎯 1st', 0], ['2nd', 1], ['3rd', 2], ['4th', 3], ['5th', 4]];
+  const seasonWomen = [['🎯 1st', 0], ['2nd', 1], ['3rd', 2]];
+
+  const how = perEvent ? `
+      <h2>How it works</h2>
+      <ol class="rules-steps">
+        <li><strong>Before the season — season picks.</strong> Predict the final world ranking: men's top 5 and women's top 3. They're scored once, when the season ends (the Season Bonus — the big points).</li>
+        <li><strong>Before every event — event picks.</strong> Predict that event's top 5 men and top 3 women. Change them as often as you like until picks close.</li>
+        <li><strong>Picks close 12 hours before the event window opens</strong> (each event shows the exact time in your time zone). Season picks close with the first event's.</li>
+        ${cfg.carryOver ? `<li><strong>Forgot to pick?</strong> Your previous event's picks count automatically (for the first event: your season picks).</li>` : ''}
+        <li>Others can see that you've picked, but your picks are yours until they close. Saves use the server's clock — anything saved after the deadline doesn't count.</li>
+      </ol>` : `
+      <h2>How it works</h2>
+      <p>Your <strong>5 men's picks + 3 women's picks</strong> are measured against each event's results — the same picks, all season long — and once more against the final world rankings.</p>`;
 
   setView(`
     <div class="page-header">
       <h1>Rules</h1>
-      <p>Fantasy Surf League 2026 — scoring explained</p>
+      <p>Fantasy Surf League ${year} — scoring explained</p>
     </div>
 
-    <div class="card" style="margin-bottom:16px;padding:24px;max-width:720px">
-      <p style="margin-bottom:16px">Instead of scoring once at the end of the season, we now score <strong>every competition separately</strong> and accumulate points throughout the year!</p>
+    <div class="card rules">
+      ${how}
+      <p class="text-muted small">Scoring has two factors: <strong>how important the predicted position was</strong> (higher picks are worth more) and <strong>how close the prediction was</strong> (partial points for near misses).</p>
 
-      <h2 style="font-size:15px;font-weight:700;margin-bottom:8px">How it works</h2>
-      <p style="color:var(--text-muted);margin-bottom:4px">Your <strong>5 men's picks + 3 women's picks</strong> are measured against each event's results — the same picks, all season long.</p>
-      <p style="color:var(--text-muted);margin-bottom:20px;font-size:13px">Scoring has two factors: <strong>how important the predicted position was</strong> (higher picks are worth more) and <strong>how close the prediction was</strong> (partial points for near misses).</p>
-
-      <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:24px">
-        <div style="flex:1;min-width:260px">
-          <h3 ${h3}>🏄 Men — Per Event</h3>
-          <div class="table-wrap rules-table"><table style="width:100%;border-collapse:collapse;font-size:13px">
-            <thead><tr style="background:var(--surface)">
-              <th style="text-align:left;padding:6px 8px;font-weight:700">Predicted</th>
-              <th style="text-align:right;padding:6px 8px;font-weight:700">Exact</th>
-              <th style="text-align:right;padding:6px 8px;font-weight:700">Off by 1</th>
-              <th style="text-align:right;padding:6px 8px;font-weight:700">Off by 2</th>
-              <th style="text-align:right;padding:6px 8px;font-weight:700">Off by 3+</th>
-            </tr></thead>
-            <tbody>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">🎯 1st</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">10</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">7</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">5</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">3</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">2nd</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">8</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">5</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">3</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">2</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">3rd&nbsp;&amp;&nbsp;4th</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">7</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">4</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">2</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">1</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">5th</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">5</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">2</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">1</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">1</td></tr>
-            </tbody>
-          </table></div>
-        </div>
-        <div style="flex:1;min-width:240px">
-          <h3 ${h3}>🏄‍♀️ Women — Per Event</h3>
-          <div class="table-wrap rules-table"><table style="width:100%;border-collapse:collapse;font-size:13px">
-            <thead><tr style="background:var(--surface)">
-              <th style="text-align:left;padding:6px 8px;font-weight:700">Predicted</th>
-              <th style="text-align:right;padding:6px 8px;font-weight:700">Exact</th>
-              <th style="text-align:right;padding:6px 8px;font-weight:700">Off by 1</th>
-              <th style="text-align:right;padding:6px 8px;font-weight:700">Off by 2</th>
-            </tr></thead>
-            <tbody>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">🎯 1st</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">8</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">5</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">3</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">2nd</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">6</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">3</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">2</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">3rd</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">5</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">2</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">1</td></tr>
-            </tbody>
-          </table></div>
-        </div>
+      <div class="rules-pair">
+        <div><h3 class="rules-h3">🏄 Men — per event</h3>${scoreTable(Scoring.EVENT_MEN_SCORES, eventMen)}</div>
+        <div><h3 class="rules-h3">🏄‍♀️ Women — per event</h3>${scoreTable(Scoring.EVENT_WOMEN_SCORES, eventWomen)}</div>
       </div>
 
-      <div style="background:#fff8e1;border:1px solid #ffe082;border-radius:10px;padding:16px;margin-bottom:24px">
-        <div style="font-weight:700;margin-bottom:6px">⚠️ WSL Scoring Tiers (Per-Event Only)</div>
-        <p style="font-size:13px;color:var(--text-muted);margin-bottom:10px">WSL doesn't use unique rankings — surfers share positions. Before calculating how close a prediction was, <strong>both</strong> your predicted position <strong>and</strong> the actual result are converted to their <strong>WSL scoring tier</strong>. Because #3 and #4 share the semifinal tier, predicting a surfer <strong>4th is scored identically to predicting them 3rd</strong>.</p>
+      <div class="rules-box rules-box--warn">
+        <div class="rules-box__title">⚠️ WSL scoring tiers (per event only)</div>
+        <p>WSL doesn't use unique placings — surfers share them. Before measuring how close a pick was, <strong>both</strong> your predicted position <strong>and</strong> the actual result become their <strong>WSL tier</strong>. #3 and #4 share the semifinal tier, so predicting a surfer <strong>4th scores exactly like 3rd</strong>.</p>
         <div class="tier-tables">
-          <div class="table-wrap rules-table"><table style="width:100%;border-collapse:collapse;font-size:13px">
-            <thead><tr style="background:var(--surface)"><th style="text-align:left;padding:6px 8px;font-weight:700">🏄 Men — Actual result</th><th style="text-align:right;padding:6px 8px;font-weight:700">Scoring tier</th></tr></thead>
-            <tbody>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#1</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">1</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#2</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">2</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#3 or #4 (semi-losers)</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">3</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#5–#8 (QF-losers)</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">5</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#9+</td><td style="text-align:right;padding:6px 8px;color:var(--text-dim)">outside</td></tr>
-            </tbody>
-          </table></div>
-          <div class="table-wrap rules-table"><table style="width:100%;border-collapse:collapse;font-size:13px">
-            <thead><tr style="background:var(--surface)"><th style="text-align:left;padding:6px 8px;font-weight:700">🏄‍♀️ Women — Actual result</th><th style="text-align:right;padding:6px 8px;font-weight:700">Scoring tier</th></tr></thead>
-            <tbody>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#1</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">1</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#2</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">2</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#3 or #4 (semi-losers)</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">3</td></tr>
-              <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">#5+</td><td style="text-align:right;padding:6px 8px;color:var(--text-dim)">outside</td></tr>
-            </tbody>
-          </table></div>
+          ${tierTable('🏄 Men — actual result', [['#1', 1], ['#2', 2], ['#3 or #4 (semifinal losers)', 3], ['#5–#8 (quarterfinal losers)', 5], ['#9+', 'outside']])}
+          ${tierTable('🏄‍♀️ Women — actual result', [['#1', 1], ['#2', 2], ['#3 or #4 (semifinal losers)', 3], ['#5+', 'outside']])}
         </div>
-        <p style="font-size:13px;color:var(--text-muted);margin-bottom:8px">Example: predicted <strong>5th</strong>, surfer finishes <strong>#6</strong> → tier 5 vs tier 5 → <strong>exact</strong> → 5 pts. Predicted <strong>4th</strong>, surfer finishes <strong>#2</strong> → tier 3 vs tier 2 → off by 1 → 4 pts.</p>
-        <p style="font-size:12px;color:var(--text-dim);margin:0">Tier normalization does <strong>not</strong> apply to the End of Season Bonus (world rankings use unique positions).</p>
+        <p>Example: predicted <strong>5th</strong>, surfer finishes <strong>#6</strong> → tier 5 vs tier 5 → <strong>exact</strong> → 5 pts. Predicted <strong>4th</strong>, finishes <strong>#2</strong> → tier 3 vs tier 2 → off by 1 → 4 pts.</p>
       </div>
 
-      <div style="background:var(--surface);border-radius:10px;padding:20px;border:1px solid var(--border)">
-        <h2 style="font-size:15px;font-weight:700;margin-bottom:4px">🏆 End of Season Bonus — After Pipeline</h2>
-        <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">The final WSL world rankings count as one last mega-event. Same position-weighted logic, much higher stakes. Tie rule does <strong>not</strong> apply here.</p>
-        <div style="display:flex;gap:24px;flex-wrap:wrap">
-          <div style="flex:1;min-width:260px">
-            <h3 ${h3}>🏄 Men's Final Rankings</h3>
-            <div class="table-wrap rules-table"><table style="width:100%;border-collapse:collapse;font-size:13px">
-              <thead><tr style="background:var(--card-bg)">
-                <th style="text-align:left;padding:6px 8px;font-weight:700">Predicted</th>
-                <th style="text-align:right;padding:6px 8px;font-weight:700">Exact</th>
-                <th style="text-align:right;padding:6px 8px;font-weight:700">Off 1</th>
-                <th style="text-align:right;padding:6px 8px;font-weight:700">Off 2</th>
-                <th style="text-align:right;padding:6px 8px;font-weight:700">Off 3+</th>
-              </tr></thead>
-              <tbody>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">🎯 1st</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">40</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">28</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">20</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">8</td></tr>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">2nd</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">32</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">20</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">12</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">4</td></tr>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">3rd</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">28</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">16</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">8</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">4</td></tr>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">4th</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">24</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">12</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">4</td><td style="text-align:right;padding:6px 8px;color:var(--text-dim)">0</td></tr>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">5th</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">20</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">8</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">4</td><td style="text-align:right;padding:6px 8px;color:var(--text-dim)">0</td></tr>
-              </tbody>
-            </table></div>
-          </div>
-          <div style="flex:1;min-width:220px">
-            <h3 ${h3}>🏄‍♀️ Women's Final Rankings</h3>
-            <div class="table-wrap rules-table"><table style="width:100%;border-collapse:collapse;font-size:13px">
-              <thead><tr style="background:var(--card-bg)">
-                <th style="text-align:left;padding:6px 8px;font-weight:700">Predicted</th>
-                <th style="text-align:right;padding:6px 8px;font-weight:700">Exact</th>
-                <th style="text-align:right;padding:6px 8px;font-weight:700">Off 1</th>
-                <th style="text-align:right;padding:6px 8px;font-weight:700">Off 2</th>
-              </tr></thead>
-              <tbody>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">🎯 1st</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">32</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">20</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">12</td></tr>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">2nd</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">24</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">12</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">4</td></tr>
-                <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">3rd</td><td style="text-align:right;padding:6px 8px;font-weight:700;color:var(--accent)">20</td><td style="text-align:right;padding:6px 8px;color:var(--accent)">8</td><td style="text-align:right;padding:6px 8px;color:var(--text-dim)">0</td></tr>
-              </tbody>
-            </table></div>
-          </div>
+      <div class="rules-box">
+        <div class="rules-box__title">🏆 Season Bonus — the final world rankings</div>
+        <p>${perEvent ? 'Your season picks' : 'Your picks'} against the final WSL world ranking, after the last event. Same position-weighted logic, much higher stakes. No tiers here — world rankings are unique.</p>
+        <div class="rules-pair">
+          <div><h3 class="rules-h3">🏄 Men — final ranking</h3>${scoreTable(Scoring.SEASON_MEN_SCORES, seasonMen)}</div>
+          <div><h3 class="rules-h3">🏄‍♀️ Women — final ranking</h3>${scoreTable(Scoring.SEASON_WOMEN_SCORES, seasonWomen)}</div>
         </div>
       </div>
     </div>
@@ -954,21 +1175,20 @@ async function viewAdmin() {
   const _h = 'ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f';
   async function _chk(v) {
     const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v));
-    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2,'0')).join('');
+    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
   }
 
   if (!Storage.isAdmin()) {
     setView(`
-      <div style="max-width:320px;margin:80px auto">
-        <div class="card" style="text-align:center">
-          <div style="font-size:32px;margin-bottom:12px">🔒</div>
-          <h2 style="margin-bottom:20px">Admin Access</h2>
+      <div class="pin-box">
+        <div class="card">
+          <div class="pin-box__lock">🔒</div>
+          <h2>Admin Access</h2>
           <div class="form-group">
-            <input type="password" id="pinInput" placeholder="Enter PIN"
-              style="text-align:center;font-size:20px;letter-spacing:4px" maxlength="20" />
+            <input type="password" id="pinInput" placeholder="Enter PIN" class="pin-box__input" maxlength="20" aria-label="PIN" />
           </div>
-          <button class="btn btn-primary" style="width:100%" id="pinSubmit">Enter</button>
-          <div id="pinError" style="color:var(--red);font-size:13px;margin-top:10px;min-height:18px"></div>
+          <button class="btn btn-primary btn-block" id="pinSubmit">Enter</button>
+          <div id="pinError" class="pin-box__error" role="alert"></div>
         </div>
       </div>`);
 
@@ -990,203 +1210,170 @@ async function viewAdmin() {
     return;
   }
 
+  const year = selectedSeason();
   setView(LOADER);
   const my = _route;
   const [menOverride, womenOverride, { events }] = await Promise.all([
-    Rankings.getOverride('men'),
-    Rankings.getOverride('women'),
-    Data.load()
+    Rankings.getOverride(year, 'men'),
+    Rankings.getOverride(year, 'women'),
+    Data.load(year)
   ]);
   if (my !== _route) return;
 
   const fmtDate = iso => iso ? new Date(iso).toLocaleString() : 'never';
 
   const eventCards = events.length === 0
-    ? `<p style="font-size:13px;color:var(--text-dim)">No events yet. Add one below.</p>`
+    ? `<p class="text-dim small">No events yet. Add one below.</p>`
     : events.map(ev => {
-        const statusBadge = UI.eventStatusBadge(ev);
-        const typeBadge = UI.typeBadge(ev);
+        const close = Picks.closesAt(ev, events);
         return `
-          <div class="card" style="margin-bottom:12px;padding:14px 16px" id="evcard-${UI.esc(ev.id)}">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <span style="font-weight:700">${UI.esc(ev.name)}</span>
-              ${typeBadge} ${statusBadge}
-              <span style="font-size:12px;color:var(--text-dim)">#${ev.order || 0} · ${ev.date || ''}</span>
+          <div class="card admin-ev" id="evcard-${UI.esc(ev.id)}">
+            <div class="admin-ev__head">
+              <span class="admin-ev__name">${UI.esc(ev.name)}</span>
+              ${UI.typeBadge(ev)} ${UI.eventStatusBadge(ev)}
+              <span class="text-dim small">#${ev.order || 0} · ${ev.date || ''}${close ? ` · picks close ${new Date(close).toISOString().slice(0, 16).replace('T', ' ')} UTC${ev.picksCloseAt ? ' (set by hand)' : ''}` : ''}</span>
             </div>
-            <div style="display:flex;gap:8px">
+            <div class="admin-ev__actions">
               <button class="btn btn-secondary btn-sm btn-ev-edit" data-id="${UI.esc(ev.id)}">✏️ Edit</button>
               <button class="btn btn-danger btn-sm btn-ev-delete" data-id="${UI.esc(ev.id)}" data-name="${UI.esc(ev.name)}">✕ Delete</button>
             </div>
-            <div id="evform-${UI.esc(ev.id)}" style="display:none;margin-top:14px"></div>
+            <div id="evform-${UI.esc(ev.id)}" hidden></div>
           </div>`;
       }).join('');
 
+  const overrideCard = (gender, label, current, placeholder) => `
+    <div class="card section-gap">
+      <h2 class="admin-h2">Override ${label} rankings · ${year}</h2>
+      <p class="text-muted small">
+        Paste a JSON array. Each item: <code>{"rank":1,"name":"…","country":"USA","points":56000}</code>
+        ${current ? `<br><span class="text-warn">⚠ Override active — set ${fmtDate(current.updatedAt)}</span>` : ''}
+      </p>
+      <textarea class="admin-textarea" id="${gender}OverrideInput" placeholder='${placeholder}'>${current ? UI.esc(JSON.stringify(current.data, null, 2)) : ''}</textarea>
+      <div class="admin-ev__actions">
+        <button class="btn btn-primary btn-sm" data-save-override="${gender}">💾 Save ${label} override</button>
+        ${current ? `<button class="btn btn-secondary btn-sm" data-clear-override="${gender}">✕ Clear override</button>` : ''}
+      </div>
+    </div>`;
+
   setView(`
     <div class="page-header admin-head">
-      <div><h1>Admin</h1><p>Manage events, rankings data and league settings.</p></div>
+      <div><h1>Admin · ${year}</h1><p>Manage events and rankings for the ${year} season (switch season in the top bar).</p></div>
       <button class="btn btn-secondary btn-sm" id="btnLogout">Log out</button>
     </div>
-    <div class="notice">Rankings and results update automatically from worldsurfleague.com every 3 hours. Edits here override them for everyone — use them only to correct something.</div>
+    <div class="notice">Rankings and results update automatically from worldsurfleague.com every 3 hours. Edits here override them for everyone — use them only to correct something. An edited event stops following WSL until it's deleted here.</div>
 
-    <!-- EVENTS -->
-    <div class="card" style="margin-bottom:20px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px">
-        <h2 style="font-size:16px;font-weight:700">Events</h2>
+    <div class="card section-gap">
+      <div class="card-head">
+        <h2 class="admin-h2">Events</h2>
         <button class="btn btn-primary btn-sm" id="btnAddEvent">+ Add Event</button>
       </div>
-      <div id="newEventForm" style="display:none;margin-bottom:16px;padding:16px;background:var(--surface);border-radius:8px;border:1px solid var(--border)"></div>
+      <div id="newEventForm" class="admin-form" hidden></div>
       <div id="eventList">${eventCards}</div>
     </div>
 
-    <!-- WORLD RANKINGS OVERRIDES -->
-    <div class="card" style="margin-bottom:20px">
-      <h2 style="font-size:16px;font-weight:700;margin-bottom:6px">Override Men Rankings</h2>
-      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">
-        Paste JSON array. Each item: <code style="background:var(--bg);padding:2px 6px;border-radius:4px">{"rank":1,"name":"…","country":"USA","points":56000}</code>
-        ${menOverride ? `<br><span style="color:var(--yellow)">⚠ Override active — set ${fmtDate(menOverride.updatedAt)}</span>` : ''}
-      </p>
-      <textarea class="admin-textarea" id="menOverrideInput" placeholder='[{"rank":1,"name":"Yago Dora","country":"BRA","points":0}]'>${menOverride ? JSON.stringify(menOverride.data, null, 2) : ''}</textarea>
-      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-        <button class="btn btn-primary btn-sm" id="btnSaveMen">💾 Save Men Override</button>
-        ${menOverride ? `<button class="btn btn-secondary btn-sm" id="btnClearMen">✕ Clear Override</button>` : ''}
-      </div>
-    </div>
-
-    <div class="card" style="margin-bottom:20px">
-      <h2 style="font-size:16px;font-weight:700;margin-bottom:6px">Override Women Rankings</h2>
-      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">
-        Paste JSON array. Same format as men.
-        ${womenOverride ? `<br><span style="color:var(--yellow)">⚠ Override active — set ${fmtDate(womenOverride.updatedAt)}</span>` : ''}
-      </p>
-      <textarea class="admin-textarea" id="womenOverrideInput" placeholder='[{"rank":1,"name":"Molly Picklum","country":"AUS","points":0}]'>${womenOverride ? JSON.stringify(womenOverride.data, null, 2) : ''}</textarea>
-      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-        <button class="btn btn-primary btn-sm" id="btnSaveWomen">💾 Save Women Override</button>
-        ${womenOverride ? `<button class="btn btn-secondary btn-sm" id="btnClearWomen">✕ Clear Override</button>` : ''}
-      </div>
-    </div>
-
-    <div class="card" style="border-color:rgba(239,68,68,0.3)">
-      <h2 style="font-size:16px;font-weight:700;margin-bottom:6px;color:var(--red)">Danger Zone</h2>
-      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">Wipe all Firestore data. Cannot be undone.</p>
-      <button class="btn btn-danger btn-sm" id="btnWipeAll">🗑 Wipe All Data</button>
-    </div>
+    ${overrideCard('men', 'Men', menOverride, '[{"rank":1,"name":"Yago Dora","country":"BRA","points":0}]')}
+    ${overrideCard('women', 'Women', womenOverride, '[{"rank":1,"name":"Molly Picklum","country":"AUS","points":0}]')}
   `);
 
-  // --- Event form builder ---
   function buildEventForm(existing) {
     const ev = existing || { name: '', date: '', order: events.length + 1, type: 'competition', completed: false, men: [], women: [] };
     return `
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
-        <div class="form-group">
-          <label style="font-size:12px;color:var(--text-muted)">Event Name</label>
-          <input type="text" id="efName" value="${UI.esc(ev.name)}" placeholder="e.g. Bells Beach Pro" maxlength="80" />
-        </div>
-        <div class="form-group">
-          <label style="font-size:12px;color:var(--text-muted)">Date</label>
-          <input type="date" id="efDate" value="${UI.esc(ev.date || '')}" />
-        </div>
-        <div class="form-group">
-          <label style="font-size:12px;color:var(--text-muted)">Order #</label>
-          <input type="number" id="efOrder" value="${ev.order || 1}" min="1" />
-        </div>
-        <div class="form-group">
-          <label style="font-size:12px;color:var(--text-muted)">Type</label>
+      <div class="admin-grid">
+        <div class="form-group"><label for="efName">Event name</label><input type="text" id="efName" value="${UI.esc(ev.name)}" placeholder="e.g. Bells Beach Pro" maxlength="80" /></div>
+        <div class="form-group"><label for="efDate">First day (YYYY-MM-DD)</label><input type="text" id="efDate" value="${UI.esc(ev.date || '')}" placeholder="2027-03-25" inputmode="numeric" /></div>
+        <div class="form-group"><label for="efOrder">Order #</label><input type="number" id="efOrder" value="${ev.order || 1}" min="1" /></div>
+        <div class="form-group"><label for="efType">Type</label>
           <select id="efType">
             <option value="competition" ${ev.type === 'competition' ? 'selected' : ''}>Competition</option>
             <option value="season" ${ev.type === 'season' ? 'selected' : ''}>Season Bonus</option>
           </select>
         </div>
+        <div class="form-group admin-grid__wide"><label for="efClose">Picks close (UTC, optional — default 12h before the first day)</label><input type="text" id="efClose" value="${UI.esc(ev.picksCloseAt || '')}" placeholder="2027-03-24T12:00:00Z" /></div>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px;cursor:pointer">
-        <input type="checkbox" id="efCompleted" ${ev.completed ? 'checked' : ''} />
-        Completed (results locked in)
-      </label>
-      <div class="form-group" style="margin-bottom:10px">
-        <label style="font-size:12px;color:var(--text-muted)">Men's Results (JSON) — <code>[{"rank":1,"name":"…","country":"BRA"}, …]</code></label>
-        <textarea class="admin-textarea" id="efMen" style="min-height:100px">${ev.men && ev.men.length ? JSON.stringify(ev.men, null, 2) : ''}</textarea>
+      <label class="check"><input type="checkbox" id="efCompleted" ${ev.completed ? 'checked' : ''} /> Completed (results locked in)</label>
+      <div class="form-group">
+        <label for="efMen">Men's results (JSON) — <code>[{"rank":1,"name":"…","country":"BRA"}, …]</code></label>
+        <textarea class="admin-textarea" id="efMen">${ev.men && ev.men.length ? UI.esc(JSON.stringify(ev.men, null, 2)) : ''}</textarea>
       </div>
-      <div class="form-group" style="margin-bottom:12px">
-        <label style="font-size:12px;color:var(--text-muted)">Women's Results (JSON)</label>
-        <textarea class="admin-textarea" id="efWomen" style="min-height:80px">${ev.women && ev.women.length ? JSON.stringify(ev.women, null, 2) : ''}</textarea>
+      <div class="form-group">
+        <label for="efWomen">Women's results (JSON)</label>
+        <textarea class="admin-textarea" id="efWomen">${ev.women && ev.women.length ? UI.esc(JSON.stringify(ev.women, null, 2)) : ''}</textarea>
       </div>`;
   }
 
-  // `existing` only carries through the fields the form doesn't expose, so an
+  // `existing` carries through the fields the form doesn't expose, so an
   // admin edit doesn't wipe the scraper-supplied WSL status.
   function readEventForm(existing) {
-    const name      = document.getElementById('efName')?.value.trim();
-    const date      = document.getElementById('efDate')?.value.trim();
-    const order     = parseInt(document.getElementById('efOrder')?.value) || 1;
-    const type      = document.getElementById('efType')?.value || 'competition';
+    const val = id => document.getElementById(id)?.value.trim() || '';
+    const name = val('efName');
+    const date = val('efDate');
+    const order = parseInt(val('efOrder')) || 1;
+    const type = val('efType') || 'competition';
     const completed = document.getElementById('efCompleted')?.checked || false;
+    const picksCloseAt = val('efClose');
     let men = [], women = [];
-    try { men   = JSON.parse(document.getElementById('efMen')?.value.trim()  || '[]'); } catch(e) { throw new Error('Men JSON: ' + e.message); }
-    try { women = JSON.parse(document.getElementById('efWomen')?.value.trim() || '[]'); } catch(e) { throw new Error('Women JSON: ' + e.message); }
+    try { men   = JSON.parse(val('efMen')   || '[]'); } catch (e) { throw new Error('Men JSON: ' + e.message); }
+    try { women = JSON.parse(val('efWomen') || '[]'); } catch (e) { throw new Error('Women JSON: ' + e.message); }
     if (!name) throw new Error('Event name is required');
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date must be YYYY-MM-DD');
+    if (picksCloseAt && isNaN(Date.parse(picksCloseAt))) throw new Error('Picks close: not a valid time');
     const status = existing?.status || (completed ? 'over' : 'upcoming');
-    return { name, date, order, type, status, completed, men, women };
+    const out = { name, date, order, type, status, completed, men, women };
+    if (picksCloseAt) out.picksCloseAt = new Date(picksCloseAt).toISOString();
+    return out;
   }
 
   function slugify(name) {
     return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Date.now();
   }
 
-  // Add new event
+  const formButtons = (saveId, cancelId) => `
+    <div class="admin-ev__actions">
+      <button class="btn btn-primary btn-sm" id="${saveId}">💾 Save</button>
+      <button class="btn btn-secondary btn-sm" id="${cancelId}">Cancel</button>
+    </div>`;
+
   document.getElementById('btnAddEvent')?.addEventListener('click', () => {
     const form = document.getElementById('newEventForm');
-    if (form.style.display !== 'none') { form.style.display = 'none'; return; }
-    form.innerHTML = buildEventForm(null) + `
-      <div style="display:flex;gap:8px">
-        <button class="btn btn-primary btn-sm" id="btnSaveNewEvent">💾 Save Event</button>
-        <button class="btn btn-secondary btn-sm" id="btnCancelNewEvent">Cancel</button>
-      </div>`;
-    form.style.display = 'block';
-
-    document.getElementById('btnCancelNewEvent')?.addEventListener('click', () => { form.style.display = 'none'; });
+    if (!form.hidden) { form.hidden = true; return; }
+    form.innerHTML = buildEventForm(null) + formButtons('btnSaveNewEvent', 'btnCancelNewEvent');
+    form.hidden = false;
+    document.getElementById('btnCancelNewEvent')?.addEventListener('click', () => { form.hidden = true; });
     document.getElementById('btnSaveNewEvent')?.addEventListener('click', async () => {
       try {
         const data = readEventForm();
-        const id   = slugify(data.name);
-        await Events.save(id, data);
+        await Events.save(year, slugify(data.name), data);
         UI.toast('✅ Event saved');
         viewAdmin();
-      } catch(e) { UI.toast('❌ ' + e.message); }
+      } catch (e) { UI.toast('❌ ' + e.message); }
     });
   });
 
-  // Edit existing event
   document.querySelectorAll('.btn-ev-edit').forEach(btn => {
     btn.addEventListener('click', () => {
-      const id    = btn.dataset.id;
-      const ev    = events.find(e => e.id === id);
+      const id = btn.dataset.id;
+      const ev = events.find(e => e.id === id);
       const formEl = document.getElementById('evform-' + id);
       if (!formEl) return;
-      if (formEl.style.display !== 'none') { formEl.style.display = 'none'; return; }
-      formEl.innerHTML = buildEventForm(ev) + `
-        <div style="display:flex;gap:8px">
-          <button class="btn btn-primary btn-sm" id="btnSaveEv-${UI.esc(id)}">💾 Save</button>
-          <button class="btn btn-secondary btn-sm" id="btnCancelEv-${UI.esc(id)}">Cancel</button>
-        </div>`;
-      formEl.style.display = 'block';
-
-      document.getElementById('btnCancelEv-' + id)?.addEventListener('click', () => { formEl.style.display = 'none'; });
-      document.getElementById('btnSaveEv-' + id)?.addEventListener('click', async () => {
+      if (!formEl.hidden) { formEl.hidden = true; return; }
+      formEl.innerHTML = buildEventForm(ev) + formButtons('btnSaveEv', 'btnCancelEv');
+      formEl.hidden = false;
+      formEl.querySelector('#btnCancelEv')?.addEventListener('click', () => { formEl.hidden = true; });
+      formEl.querySelector('#btnSaveEv')?.addEventListener('click', async () => {
         try {
-          const data = readEventForm(ev);
-          await Events.save(id, data);
+          await Events.save(year, id, readEventForm(ev));
           UI.toast('✅ Event updated');
           viewAdmin();
-        } catch(e) { UI.toast('❌ ' + e.message); }
+        } catch (e) { UI.toast('❌ ' + e.message); }
       });
     });
   });
 
-  // Delete event
   document.querySelectorAll('.btn-ev-delete').forEach(btn => {
     btn.addEventListener('click', () => {
-      UI.confirm('Delete event', `Remove "${btn.dataset.name}"?`, async () => {
+      UI.confirm('Delete event edit', `Remove the admin edit of "${btn.dataset.name}"? If WSL lists the event, the scraped version comes back.`, async () => {
         await Events.remove(btn.dataset.id);
-        UI.toast('Event deleted');
+        UI.toast('Event edit deleted');
         viewAdmin();
       });
     });
@@ -1198,50 +1385,25 @@ async function viewAdmin() {
     Router.navigate('/');
   });
 
-  // World rankings overrides
-  document.getElementById('btnSaveMen')?.addEventListener('click', async () => {
-    try {
-      const data = JSON.parse(document.getElementById('menOverrideInput').value.trim());
-      if (!Array.isArray(data)) throw new Error('Must be an array');
-      await Rankings.setOverride('men', data);
-      UI.toast(`✅ Men override saved (${data.length} entries)`);
+  document.querySelectorAll('[data-save-override]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const g = btn.dataset.saveOverride;
+      try {
+        const data = JSON.parse(document.getElementById(`${g}OverrideInput`).value.trim());
+        if (!Array.isArray(data)) throw new Error('Must be an array');
+        await Rankings.setOverride(year, g, data);
+        UI.toast(`✅ ${g} override saved (${data.length} entries)`);
+        viewAdmin();
+      } catch (e) { UI.toast('❌ Invalid JSON: ' + e.message); }
+    });
+  });
+
+  document.querySelectorAll('[data-clear-override]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      await Rankings.clearOverride(year, btn.dataset.clearOverride);
+      UI.toast('Override cleared');
       viewAdmin();
-    } catch(e) { UI.toast('❌ Invalid JSON: ' + e.message); }
-  });
-
-  document.getElementById('btnClearMen')?.addEventListener('click', async () => {
-    await Rankings.clearOverride('men');
-    UI.toast('Men override cleared');
-    viewAdmin();
-  });
-
-  document.getElementById('btnSaveWomen')?.addEventListener('click', async () => {
-    try {
-      const data = JSON.parse(document.getElementById('womenOverrideInput').value.trim());
-      if (!Array.isArray(data)) throw new Error('Must be an array');
-      await Rankings.setOverride('women', data);
-      UI.toast(`✅ Women override saved (${data.length} entries)`);
-      viewAdmin();
-    } catch(e) { UI.toast('❌ Invalid JSON: ' + e.message); }
-  });
-
-  document.getElementById('btnClearWomen')?.addEventListener('click', async () => {
-    await Rankings.clearOverride('women');
-    UI.toast('Women override cleared');
-    viewAdmin();
-  });
-
-  document.getElementById('btnWipeAll')?.addEventListener('click', () => {
-    UI.confirm('Wipe all data', 'This deletes every participant, all picks, overrides and event edits for everyone. There is no undo.', async () => {
-      const { db, collection, getDocs, deleteDoc, doc } = await import('./firebase.js');
-      for (const cname of ['participants','predictions','overrides','events']) {
-        const snap = await getDocs(collection(db, cname));
-        await Promise.all(snap.docs.map(d => deleteDoc(doc(db, cname, d.id))));
-      }
-      Data.invalidate();
-      UI.toast('All data wiped');
-      Router.navigate('/');
-    }, { confirmLabel: 'Wipe everything', typeToConfirm: 'WIPE' });
+    });
   });
 }
 
@@ -1250,11 +1412,24 @@ async function viewAdmin() {
    ============================================================ */
 UI.initNavBurger();
 
+// Season switcher in the top bar.
+(function initSeasonSelect() {
+  const sel = document.getElementById('seasonSelect');
+  if (!sel) return;
+  sel.innerHTML = SEASON_YEARS.map(y => `<option value="${y}">${y}</option>`).join('');
+  sel.value = String(selectedSeason());
+  sel.addEventListener('change', () => switchSeason(Number(sel.value)));
+})();
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-season]');
+  if (b) { e.preventDefault(); switchSeason(Number(b.dataset.season)); window.scrollTo(0, 0); }
+});
+
 const go = fn => params => { _route++; window.scrollTo(0, 0); fn(params); };
 
 // Coming back to the tab after a while: quietly fetch fresh data.
 document.addEventListener('visibilitychange', () => {
-  const snap = Data.peek();
+  const snap = Data.peek(selectedSeason());
   if (document.visibilityState === 'visible' && snap && Date.now() - snap.fetchedAt > 60 * 1000 && !location.hash.startsWith('#/admin')) {
     Data.invalidate();
     refreshView();
@@ -1262,13 +1437,14 @@ document.addEventListener('visibilitychange', () => {
 });
 
 Router
-  .on('/',                 go(() => viewDashboard()))
-  .on('/standings',        go(() => viewStandings()))
-  .on('/events',           go(() => viewEvents()))
-  .on('/leaderboard',      go(() => viewLeaderboard()))
-  .on('/rules',            go(() => viewRules()))
-  .on('/participants',     go(() => viewParticipants()))
-  .on('/predictions/:id',  go(params => viewPredictions(params.id)))
-  .on('/admin',            go(() => viewAdmin()));
+  .on('/',                    go(() => viewDashboard()))
+  .on('/standings',           go(() => viewStandings()))
+  .on('/events',              go(() => viewEvents()))
+  .on('/leaderboard',         go(() => viewLeaderboard()))
+  .on('/rules',               go(() => viewRules()))
+  .on('/participants',        go(() => viewParticipants()))
+  .on('/predictions/:id',     go(params => viewPredictions(params.id)))
+  .on('/picks/:id/:eid',      go(params => viewEventPicks(params.id, params.eid)))
+  .on('/admin',               go(() => viewAdmin()));
 
 Router.start();

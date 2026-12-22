@@ -1,6 +1,6 @@
-# 🏄 Fantasy Surf League 2026
+# 🏄 Fantasy Surf League
 
-A fantasy surfing league web app for predicting WSL Championship Tour final rankings — men's Top 5 and women's Top 3 — and competing with friends throughout the season.
+A fantasy surfing league for friends, following the WSL Championship Tour. From 2027: **season picks** for the final world ranking (the Season Bonus) plus **fresh picks before every event**. The 2026 season (one set of picks all year) stays in the app as an archive — pick the season in the top bar.
 
 Backed by **Firebase Firestore** for real-time shared data — all participants, predictions, and admin overrides are synced instantly across every device.
 
@@ -19,16 +19,30 @@ No installation or local server needed — just open the link in any browser.
 ### Adding Participants
 Go to **Participants** → enter a name → click Add. Each person then clicks their name to enter their picks.
 
-### Submitting Picks
-- Select Men's Top 5 in predicted order (1st through 5th)
-- Select Women's Top 3 in predicted order
-- Click **Save Picks**
-- You have **1 hour** to edit after saving. After that, picks are locked.
+### Submitting Picks (2027 on)
+- **Season picks** — the final world ranking, men's top 5 and women's top 3. Close with the first event.
+- **Event picks** — that event's top 5 men and top 3 women, before every event.
+- Picks close **12 hours before the event window opens** (00:00 UTC of the first day), or as soon as WSL
+  starts the event — whichever comes first. Admin can set an exact time per event.
+- Change them as often as you like until then. Saves carry the **server's** time; picks saved after the
+  deadline are ignored by scoring.
+- Forget an event and your previous picks carry over (first event: your season picks). Turn this off
+  with `carryOver: false` in [`js/seasons.js`](js/seasons.js).
+
+2026 ('classic'): one set of picks for the whole season, editable for 1 hour after the first save.
 
 ### Scoring
-Your **5 men's + 3 women's picks** are scored against **every CT event**, then once more
-against the **final WSL world rankings** (the Season Bonus). Points accumulate all season.
-The exact tables live in [`js/scoring.js`](js/scoring.js) and on the app's **Rules** page.
+Event picks are scored against that event's results; season picks once, against the **final WSL
+world rankings** (the Season Bonus). Points accumulate all season. The exact tables live in
+[`js/scoring.js`](js/scoring.js) — the **Rules** page is generated from them.
+
+### Starting a new season
+1. Add it to `SEASONS` in [`js/seasons.js`](js/seasons.js) and set `CURRENT_SEASON`
+   (and the `champion` of the season that just ended).
+2. Set the same year as `CURRENT` in `index.html`'s prefetch script (a test checks they match).
+3. Copy last season's `data/<year>/surfers-*.json` into the new folder as a starting pool, then
+   run `node scripts/scrape-wsl.js`. From then on the 3-hourly job keeps it up to date and adds
+   every new surfer in the rankings to the pool.
 
 ---
 
@@ -90,7 +104,7 @@ The bonus is scored automatically as soon as every event on WSL's calendar is co
 (or canceled — an event that disappears from the calendar before it runs is marked canceled).
 
 ### Deadlines & locking
-- Once saved, picks can be edited for **1 hour**, then they lock for the season.
+- 2027 on: per event, see *Submitting Picks* above. 2026: editable for **1 hour** after the first save.
 
 ### What the app shows
 - **Dashboard** — live top 5 during the season; once the bonus is scored, the champion,
@@ -120,16 +134,20 @@ worldsurfleague.com, and commits any changes to all three data files:
 
 | File | Contents |
 |---|---|
-| `data/current-rankings-men.json` | Live men's CT standings |
-| `data/current-rankings-women.json` | Live women's CT standings |
-| `data/season-2026.json` | The full calendar plus per-event results |
+| `data/<year>/rankings-men.json` | Men's CT standings (empty until the season's first event) |
+| `data/<year>/rankings-women.json` | Women's CT standings |
+| `data/<year>/season.json` | The full calendar plus per-event results |
+| `data/<year>/surfers-*.json` | The pick pool (only grows) |
 
 Run it locally the same way:
 
 ```bash
-node scripts/scrape-wsl.js          # current year
-YEAR=2026 node scripts/scrape-wsl.js
+node scripts/scrape-wsl.js          # the current season (js/seasons.js)
+YEAR=2026 node scripts/scrape-wsl.js  # …plus another season
 ```
+
+Before a season starts, WSL's rankings page for that year shows the *previous* season; the scraper
+spots that and leaves the rankings empty until the first event runs.
 
 You can also trigger it by hand from the repo's **Actions** tab.
 
@@ -173,7 +191,7 @@ collapses them to the same tiers (`_wslTier`), so a "Top 5" list can show eight 
 3. Click Save — the leaderboard updates instantly for all users via Firestore
 
 ### Option B: Update JSON files by hand (fallback only)
-Edit `data/current-rankings-men.json` and `data/current-rankings-women.json`:
+Edit `data/<year>/rankings-men.json` and `data/<year>/rankings-women.json`:
 
 ```json
 [
@@ -193,7 +211,7 @@ git push
 
 ## Adding Surfers to the Roster
 
-If the 2026 CT roster changes, edit `data/surfers-men.json` or `data/surfers-women.json`:
+The scraper adds everyone in the standings to the pool automatically. To add someone by hand (e.g. a wildcard), edit `data/<year>/surfers-men.json` or `surfers-women.json`:
 
 ```json
 [
@@ -211,9 +229,9 @@ Country codes: `USA`, `AUS`, `BRA`, `RSA`, `JPN`, `ITA`, `FRA`, `PRT`, `CRI`, `M
 node --test tests/
 ```
 
-Covers the scoring rules (tiers, the bonus, ties, the season race / summary) and the
-scraper's season assembly (when the bonus completes, canceled events, results kept when
-an event leaves the calendar). Run them before pushing a change to scoring or the scraper.
+Covers the scoring rules (tiers, the bonus, ties, the season race / summary), per-event picks
+(deadlines, carry-over, late saves), season-scoped data, and the scraper (when the bonus completes,
+canceled events, stable event ids, last season's rankings not taken for a new one). Run them before pushing a change to scoring or the scraper.
 
 ---
 
@@ -229,22 +247,22 @@ surfing-fantasy-2026/
 │   ├── scrape-wsl.js       # Writes the three data/ files
 │   └── lib/wsl.js          # worldsurfleague.com fetching + parsing
 ├── js/
-│   ├── firebase.js         # Firebase init + Firestore exports
+│   ├── seasons.js          # Which seasons exist + how each is played (also read by the scraper)
+│   ├── picks.js            # Per-event picks: deadlines, which picks count
+│   ├── data.js             # Read layer: Firestore REST + JSON, cached per season
+│   ├── firebase.js         # Firebase SDK, loaded only for writes
 │   ├── scoring.js          # Pure scoring + season race / summary
 │   ├── chart.js            # Season race chart (plain SVG)
-│   ├── events.js           # Season events (JSON + Firestore overrides)
-│   ├── participants.js     # Firestore participant CRUD
-│   ├── rankings.js         # Data provider (Firestore overrides → JSON fallback)
+│   ├── events.js           # Admin event edits (per season)
+│   ├── participants.js     # Participant + picks writes
+│   ├── rankings.js         # Admin rankings overrides (per season)
 │   ├── router.js           # Hash-based router
 │   ├── ui.js               # DOM helpers, toast, tables
 │   └── app.js              # Views + bootstrap
 ├── tests/                  # node --test suites
 ├── data/
-│   ├── surfers-men.json    # 2026 CT men roster
-│   ├── surfers-women.json  # 2026 CT women roster
-│   ├── current-rankings-men.json     # WSL standings (scraped)
-│   ├── current-rankings-women.json   # WSL standings (scraped)
-│   └── season-2026.json              # Calendar + per-event results (scraped)
+│   ├── 2026/               # The 2026 archive
+│   └── 2027/               # season.json, rankings-*.json, surfers-*.json
 └── README.md
 ```
 

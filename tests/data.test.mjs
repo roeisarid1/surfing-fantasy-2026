@@ -42,3 +42,26 @@ test('sameData ignores fetch time', () => {
   assert.equal(sameData(a, { ...a, fetchedAt: 2 }), true);
   assert.equal(sameData(a, { ...a, events: [{ id: 'x' }] }), false);
 });
+
+test('predictions split: 2026 docs by participant, later seasons by event', () => {
+  const { splitPredictions } = _internal;
+  const docs = [
+    { id: 'p1', men: ['A'], women: [] },
+    { id: '2027__e1__p1', season: 2027, eventId: 'e1', participantId: 'p1', men: ['B'], women: [] },
+    { id: '2028__e1__p1', season: 2028, eventId: 'e1', participantId: 'p1', men: ['C'], women: [] }
+  ];
+  assert.deepEqual(Object.keys(splitPredictions(docs, 2026).legacy), ['p1']);
+  const s27 = splitPredictions(docs, 2027);
+  assert.deepEqual(s27.legacy, {});
+  assert.deepEqual(s27.picks.e1.p1.men, ['B']);
+});
+
+test('event edits and rankings overrides only apply to their own season', () => {
+  const { inSeason, pickRankings } = _internal;
+  assert.equal(inSeason({ id: 'x' }, 2026), true);
+  assert.equal(inSeason({ id: 'x' }, 2027), false);
+  assert.equal(inSeason({ id: 'x', season: 2027 }, 2027), true);
+  const overrides = [{ id: 'men', data: [{ rank: 1 }] }];
+  assert.equal(pickRankings('men', [], overrides, 2026).source, 'override');
+  assert.equal(pickRankings('men', [], overrides, 2027).source, 'local');
+});

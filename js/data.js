@@ -12,10 +12,12 @@
    a repeat visit renders instantly and then refreshes in the background.
    ============================================================ */
 
+import { seasonConfig, dataPath } from './seasons.js';
+
 const PROJECT = 'surfing-fantasy';
 const API_KEY = 'AIzaSyDr6zMHMmV6eCooEuUIeyfWNxCvemKAzzU';
 const DOCS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/`;
-const STORE_KEY = 'sfl:snapshot:v1';
+const STORE_KEY = year => `sfl:snapshot:v2:${year}`;
 const FRESH_MS = 30 * 1000;           // in-memory data younger than this is reused as-is
 
 /* ---- Firestore REST value decoding ---- */
@@ -37,7 +39,8 @@ function decodeFields(fields = {}) {
   return out;
 }
 
-// Requests index.html already started (first load only).
+// Requests index.html already started (first load only), keyed by collection
+// name or by data path without "data/" and ".json" (e.g. "2027/season").
 function takePrefetch(key) {
   const p = window.__sflPrefetch?.[key];
   if (p) delete window.__sflPrefetch[key];
@@ -79,7 +82,17 @@ async function json(path) {
   return res.json();
 }
 
-/* ---- Snapshot assembly (same rules the old per-module getters used) ---- */
+/* ---- Snapshot assembly ---- */
+
+// Firestore docs written before seasons existed (2026) carry no "season" field.
+const LEGACY_YEAR = 2026;
+const inSeason = (doc, year) => (doc.season != null ? Number(doc.season) === year : year === LEGACY_YEAR);
+
+/** Admin rankings overrides: doc "men"/"women" for 2026, "<year>-men" after. */
+export function overrideId(year, gender) {
+  return year === LEGACY_YEAR ? gender : `${year}-${gender}`;
+}
+
 function mergeEvents(base, overrides) {
   const fsMap = Object.fromEntries(overrides.map(e => [e.id, e]));
   const baseIds = new Set(base.map(e => e.id));
@@ -89,15 +102,30 @@ function mergeEvents(base, overrides) {
   return merged;
 }
 
-function pickRankings(gender, local, overrides) {
-  const o = overrides.find(x => x.id === gender);
+function pickRankings(gender, local, overrides, year = LEGACY_YEAR) {
+  const o = overrides.find(x => x.id === overrideId(year, gender));
   if (o && Array.isArray(o.data) && o.data.length > 0) return { data: o.data, source: 'override' };
   return { data: local || [], source: local ? 'local' : 'empty' };
 }
 
 const byJoin = (a, b) => new Date(a.createdAt) - new Date(b.createdAt);
 
-async function fetchSnapshot() {
+/** Split the predictions collection into 2026-style picks and per-event picks of `year`. */
+function splitPredictions(docs, year) {
+  const legacy = {};
+  const picks = {};
+  for (const d of docs) {
+    if (d.season == null) {
+      if (year === LEGACY_YEAR) { const { id, ...rest } = d; legacy[id] = rest; }
+      continue;
+    }
+    if (Number(d.season) !== year || !d.eventId || !d.participantId) continue;
+    (picks[d.eventId] ||= {})[d.participantId] = d;
+  }
+  return { legacy, picks };
+}
+
+async function fetchSnapshot(year) {
   // Each source fails independently: a Firestore hiccup still shows WSL data.
   const soft = (p, fallback, label) => p.catch(e => { console.warn(`[Data] ${label}:`, e.message); return fallback; });
   const [participants, predictions, eventOverrides, rankOverrides, season, men, women] = await Promise.all([
@@ -105,66 +133,75 @@ async function fetchSnapshot() {
     listCollection('predictions'),
     soft(listCollection('events'), [], 'events'),
     soft(listCollection('overrides'), [], 'overrides'),
-    soft(json('data/season-2026.json'), [], 'season json'),
-    soft(json('data/current-rankings-men.json'), null, 'men json'),
-    soft(json('data/current-rankings-women.json'), null, 'women json')
+    soft(json(dataPath(year, 'season')), [], 'season json'),
+    soft(json(dataPath(year, 'rankings-men')), null, 'men json'),
+    soft(json(dataPath(year, 'rankings-women')), null, 'women json')
   ]);
 
-  const predictionsMap = {};
-  for (const p of predictions) { const { id, ...rest } = p; predictionsMap[id] = rest; }
+  const { legacy, picks } = splitPredictions(predictions, year);
 
   return {
+    year,
+    season: seasonConfig(year),
     participants: participants.sort(byJoin),
-    predictions: predictionsMap,
-    events: mergeEvents(season, eventOverrides),
+    predictions: legacy,
+    picks,
+    events: mergeEvents(season, eventOverrides.filter(e => inSeason(e, year))),
     rankings: {
-      men: pickRankings('men', men, rankOverrides),
-      women: pickRankings('women', women, rankOverrides)
+      men: pickRankings('men', men, rankOverrides, year),
+      women: pickRankings('women', women, rankOverrides, year)
     },
     fetchedAt: Date.now()
   };
 }
 
 /* ---- Public API ---- */
-let memory = null;     // last snapshot
-let inflight = null;   // de-duplicates concurrent loads
+const memory = new Map();     // year → last snapshot
+const inflight = new Map();   // year → pending load (de-duplicates concurrent loads)
 
-function readStore() {
-  try { return JSON.parse(localStorage.getItem(STORE_KEY)); } catch { return null; }
+function readStore(year) {
+  try {
+    const snap = JSON.parse(localStorage.getItem(STORE_KEY(year)));
+    // Re-attach the config: the stored copy may predate a config change.
+    return snap ? { ...snap, season: seasonConfig(year) } : null;
+  } catch { return null; }
 }
 function writeStore(snap) {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(snap)); } catch { /* quota / private mode */ }
+  try { localStorage.setItem(STORE_KEY(snap.year), JSON.stringify(snap)); } catch { /* quota / private mode */ }
 }
+try { localStorage.removeItem('sfl:snapshot:v1'); } catch { /* not in a browser */ }
 
 export const Data = {
   /** Whatever we already have (memory, then localStorage) — possibly stale, possibly null. */
-  peek() {
-    if (!memory) memory = readStore();
-    return memory;
+  peek(year) {
+    if (!memory.has(year)) { const s = readStore(year); if (s) memory.set(year, s); }
+    return memory.get(year) || null;
   },
 
   /** Fresh data from the network (shared between simultaneous callers). */
-  load({ force = false } = {}) {
-    if (!force && memory && Date.now() - memory.fetchedAt < FRESH_MS && memory.live) return Promise.resolve(memory);
-    if (inflight) return inflight;
-    inflight = fetchSnapshot()
-      .then(snap => { snap.live = true; memory = snap; writeStore({ ...snap, live: false }); return snap; })
-      .finally(() => { inflight = null; });
-    return inflight;
+  load(year, { force = false } = {}) {
+    const m = memory.get(year);
+    if (!force && m && m.live && Date.now() - m.fetchedAt < FRESH_MS) return Promise.resolve(m);
+    if (inflight.has(year)) return inflight.get(year);
+    const p = fetchSnapshot(year)
+      .then(snap => { snap.live = true; memory.set(year, snap); writeStore({ ...snap, live: false }); return snap; })
+      .finally(() => inflight.delete(year));
+    inflight.set(year, p);
+    return p;
   },
 
   /** After a write: the next load must hit the network. */
   invalidate() {
-    if (memory) memory.live = false;
+    for (const m of memory.values()) m.live = false;
   }
 };
 
 // Exposed for tests.
-export const _internal = { decodeFields, mergeEvents, pickRankings };
+export const _internal = { decodeFields, mergeEvents, pickRankings, splitPredictions, inSeason };
 
 /** Same content? (ignores timestamps) — used to skip a needless re-render. */
 export function sameData(a, b) {
-  if (!a || !b) return false;
-  const strip = s => JSON.stringify([s.participants, s.predictions, s.events, s.rankings]);
+  if (!a || !b || a.year !== b.year) return false;
+  const strip = s => JSON.stringify([s.participants, s.predictions, s.picks, s.events, s.rankings]);
   return strip(a) === strip(b);
 }

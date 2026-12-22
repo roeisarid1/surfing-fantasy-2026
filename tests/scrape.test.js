@@ -46,3 +46,27 @@ test('an event dropped from the calendar after it was scored is kept as-is', () 
   assert.equal(old.completed, true);
   assert.equal(old.men.length, 5);
 });
+
+const { rankingsBelongToSeason, mergeRoster } = require('../scripts/scrape-wsl.js');
+
+test("last season's rankings are not taken for a season that hasn't started", () => {
+  const upcoming = [sched(1, 'One', 'upcoming'), sched(2, 'Two', 'upcoming')];
+  assert.equal(rankingsBelongToSeason(upcoming, athletes([res(5), res(5)])), false);
+  const started = [sched(1, 'One', 'over'), sched(2, 'Two', 'upcoming')];
+  assert.equal(rankingsBelongToSeason(started, athletes([res(5), []])), true);
+  assert.equal(rankingsBelongToSeason(started, athletes([res(5), res(5)])), false);
+});
+
+test('2026 aliases are not reused for later seasons; known ids survive a new slug or a rename', () => {
+  const gc = { number: 3, name: 'Bonsoy Gold Coast Pro', slug: 'bonsoy-gold-coast-pro', date: '2027-04-24', status: 'upcoming', completed: false };
+  const s = buildSeason([gc], athletes([[]]), athletes([[]]), [], 2027);
+  assert.equal(s[0].id, 'bonsoy-gold-coast-pro-2027');
+  // Sponsor rename, same slot and date → same id.
+  const renamed = buildSeason([{ ...gc, name: 'Gold Coast Pro', slug: null }], athletes([[]]), athletes([[]]), s, 2027);
+  assert.equal(renamed[0].id, 'bonsoy-gold-coast-pro-2027');
+});
+
+test('the pick pool only grows', () => {
+  const out = mergeRoster([{ name: 'A', country: 'AUS' }], [{ name: 'a', country: 'AUS' }, { name: 'B', country: 'BRA', rank: 1 }]);
+  assert.deepEqual(out, [{ name: 'A', country: 'AUS' }, { name: 'B', country: 'BRA' }]);
+});

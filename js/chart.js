@@ -13,17 +13,21 @@ const SVG = 'http://www.w3.org/2000/svg';
 // Colour follows the participant (join order), never their rank.
 export const SERIES_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
 
-const SHORT = {
-  'bells-beach-2026': 'Bells', 'margaret-river-2026': 'Margs', 'gold-coast-2026': 'Gold Coast',
-  'new-zealand-2026': 'NZ', 'el-salvador-2026': 'El Salvador', 'rio-pro-2026': 'Rio',
-  'tahiti-pro-2026': 'Tahiti', 'fiji-pro-2026': 'Fiji', 'trestles-pro-2026': 'Trestles',
-  'portugal-pro-2026': 'Portugal', 'ct-event-11-2026': 'Philippines', 'pipe-masters-2026': 'Pipe',
-  'surf-abu-dhabi-2026': 'Abu Dhabi', 'world-rankings-bonus': 'Bonus'
-};
+// By name, not id, so every season's calendar gets the same short labels.
+const SHORT = [
+  [/bells/i, 'Bells'], [/margaret/i, 'Margs'], [/gold coast/i, 'Gold Coast'],
+  [/new zealand/i, 'NZ'], [/el salvador/i, 'El Salvador'], [/rio/i, 'Rio'],
+  [/tahiti|teahupo/i, 'Tahiti'], [/fiji/i, 'Fiji'], [/trestles/i, 'Trestles'],
+  [/portugal|peniche|meo/i, 'Portugal'], [/philippines|siargao/i, 'Philippines'],
+  [/pipe/i, 'Pipe'], [/abu dhabi/i, 'Abu Dhabi'], [/s[aã]o paulo/i, 'São Paulo'],
+  [/j-?bay|jeffreys/i, 'J-Bay'], [/snapper/i, 'Snapper'], [/saquarema/i, 'Rio']
+];
 
 /** Short label for an event — for axes and narrow table headers. */
 export function shortEventName(event) {
-  if (SHORT[event.id]) return SHORT[event.id];
+  if (event.type === 'season') return 'Bonus';
+  const hit = SHORT.find(([re]) => re.test(event.name || ''));
+  if (hit) return hit[1];
   const words = (event.name || '').replace(/\b(Pro|Masters|Open)\b/g, '').trim().split(/\s+/);
   return words.slice(-2).join(' ') || event.name;
 }

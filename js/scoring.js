@@ -101,17 +101,29 @@ export const Scoring = {
     return { total, men, women };
   },
 
-  buildCumulativeLeaderboard(participants, predictionsMap, events) {
+  /**
+   * picksOf: (participantId, event) → picks | null  (see Picks.resolver), or —
+   * for one set of picks all season — a { participantId: picks } map.
+   * hasPicks: (participantId) → boolean; defaults to "picks for some event".
+   */
+  buildCumulativeLeaderboard(participants, picksOf, events, hasPicks) {
+    if (typeof picksOf !== 'function') {
+      const map = picksOf || {};
+      picksOf = pid => map[pid] || null;
+      hasPicks = hasPicks || (pid => !!map[pid]);
+    }
     const completedEvents = events.filter(e => e.completed);
 
     const rows = participants.map(p => {
-      const predictions = predictionsMap[p.id] || null;
-      const eventScores = completedEvents.map(event => ({
-        event,
-        score: this.scoreParticipantForEvent(predictions, event)
-      }));
+      const eventScores = completedEvents.map(event => {
+        const picks = picksOf(p.id, event);
+        const score = this.scoreParticipantForEvent(picks, event);
+        if (picks?.carriedFrom) score.carriedFrom = picks.carriedFrom;
+        return { event, score, picked: !!picks };
+      });
       const total = eventScores.reduce((sum, es) => sum + es.score.total, 0);
-      return { participant: p, total, eventScores, hasPredictions: !!predictions };
+      const has = hasPicks ? hasPicks(p.id) : eventScores.some(es => es.picked);
+      return { participant: p, total, eventScores, hasPredictions: has };
     });
 
     // Ties keep a stable, readable order (alphabetical) and share a rank.
