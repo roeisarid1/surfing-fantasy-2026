@@ -1297,31 +1297,37 @@ function viewRules() {
       <p>Fantasy Surf League ${year} — scoring explained</p>
     </div>
 
-    <div class="card rules">
-      ${how}
-      <p class="text-muted small">Scoring has two factors: <strong>how important the predicted position was</strong> (higher picks are worth more) and <strong>how close the prediction was</strong> (partial points for near misses).</p>
-
-      <div class="rules-pair">
-        <div><h3 class="rules-h3">🏄 Men — per event</h3>${scoreTable(Scoring.EVENT_MEN_SCORES, eventMen)}</div>
-        <div><h3 class="rules-h3">🏄‍♀️ Women — per event</h3>${scoreTable(Scoring.EVENT_WOMEN_SCORES, eventWomen)}</div>
-      </div>
-
-      <div class="rules-box rules-box--warn">
-        <div class="rules-box__title">⚠️ WSL scoring tiers (per event only)</div>
-        <p>WSL doesn't use unique placings — surfers share them. Before measuring how close a pick was, <strong>both</strong> your predicted position <strong>and</strong> the actual result become their <strong>WSL tier</strong>. #3 and #4 share the semifinal tier, so predicting a surfer <strong>4th scores exactly like 3rd</strong>.</p>
-        <div class="tier-tables">
-          ${tierTable('🏄 Men — actual result', [['#1', 1], ['#2', 2], ['#3 or #4 (semifinal losers)', 3], ['#5–#8 (quarterfinal losers)', 5], ['#9+', 'outside']])}
-          ${tierTable('🏄‍♀️ Women — actual result', [['#1', 1], ['#2', 2], ['#3 or #4 (semifinal losers)', 3], ['#5+', 'outside']])}
+    <div class="rules-grid">
+      <div class="rules-col">
+        <div class="card rules">
+          ${how}
+          <p class="text-muted small">Scoring has two factors: <strong>how important the predicted position was</strong> (higher picks are worth more) and <strong>how close the prediction was</strong> (partial points for near misses).</p>
         </div>
-        <p>Example: predicted <strong>5th</strong>, surfer finishes <strong>#6</strong> → tier 5 vs tier 5 → <strong>exact</strong> → 5 pts. Predicted <strong>4th</strong>, finishes <strong>#2</strong> → tier 3 vs tier 2 → off by 1 → 4 pts.</p>
+        <div class="card rules">
+          <h2>🏆 Season Bonus — the final world rankings</h2>
+          <p class="text-muted small">${perEvent ? 'Your season picks' : 'Your picks'} against the final WSL world ranking, after the last event. Same position-weighted logic, much higher stakes. No tiers here — world rankings are unique.</p>
+          <div class="rules-pair">
+            <div><h3 class="rules-h3">🏄 Men — final ranking</h3>${scoreTable(Scoring.SEASON_MEN_SCORES, seasonMen)}</div>
+            <div><h3 class="rules-h3">🏄‍♀️ Women — final ranking</h3>${scoreTable(Scoring.SEASON_WOMEN_SCORES, seasonWomen)}</div>
+          </div>
+        </div>
       </div>
-
-      <div class="rules-box">
-        <div class="rules-box__title">🏆 Season Bonus — the final world rankings</div>
-        <p>${perEvent ? 'Your season picks' : 'Your picks'} against the final WSL world ranking, after the last event. Same position-weighted logic, much higher stakes. No tiers here — world rankings are unique.</p>
-        <div class="rules-pair">
-          <div><h3 class="rules-h3">🏄 Men — final ranking</h3>${scoreTable(Scoring.SEASON_MEN_SCORES, seasonMen)}</div>
-          <div><h3 class="rules-h3">🏄‍♀️ Women — final ranking</h3>${scoreTable(Scoring.SEASON_WOMEN_SCORES, seasonWomen)}</div>
+      <div class="rules-col">
+        <div class="card rules">
+          <h2>🎯 Points per event</h2>
+          <div class="rules-pair">
+            <div><h3 class="rules-h3">🏄 Men — per event</h3>${scoreTable(Scoring.EVENT_MEN_SCORES, eventMen)}</div>
+            <div><h3 class="rules-h3">🏄‍♀️ Women — per event</h3>${scoreTable(Scoring.EVENT_WOMEN_SCORES, eventWomen)}</div>
+          </div>
+          <div class="rules-box rules-box--warn">
+            <div class="rules-box__title">⚠️ WSL scoring tiers (per event only)</div>
+            <p>WSL doesn't use unique placings — surfers share them. Before measuring how close a pick was, <strong>both</strong> your predicted position <strong>and</strong> the actual result become their <strong>WSL tier</strong>. #3 and #4 share the semifinal tier, so predicting a surfer <strong>4th scores exactly like 3rd</strong>.</p>
+            <div class="tier-tables">
+              ${tierTable('🏄 Men — actual result', [['#1', 1], ['#2', 2], ['#3 or #4 (semifinal losers)', 3], ['#5–#8 (quarterfinal losers)', 5], ['#9+', 'outside']])}
+              ${tierTable('🏄‍♀️ Women — actual result', [['#1', 1], ['#2', 2], ['#3 or #4 (semifinal losers)', 3], ['#5+', 'outside']])}
+            </div>
+            <p>Example: predicted <strong>5th</strong>, surfer finishes <strong>#6</strong> → tier 5 vs tier 5 → <strong>exact</strong> → 5 pts. Predicted <strong>4th</strong>, finishes <strong>#2</strong> → tier 3 vs tier 2 → off by 1 → 4 pts.</p>
+          </div>
         </div>
       </div>
     </div>
