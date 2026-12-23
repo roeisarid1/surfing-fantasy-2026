@@ -546,6 +546,7 @@ function mountPicker(opts) {
       ${locked ? '' : `
         <div class="picks-save">
           <button class="btn btn-primary" id="btnSave">💾 Save picks</button>
+          ${opts.onClear ? '<button type="button" class="btn btn-secondary" id="btnClearPicks">🗑 Clear my picks</button>' : ''}
           <span class="text-dim small">${opts.saveNote}</span>
         </div>`}
     `);
@@ -591,6 +592,17 @@ function mountPicker(opts) {
         render();
         UI.toast('Copied — change anything, then save');
       });
+    });
+    document.getElementById('btnClearPicks')?.addEventListener('click', () => {
+      UI.confirm('Clear your picks?', 'Your saved picks for this one are removed, as if you had not picked yet. You can pick again until the deadline.', async () => {
+        try {
+          await opts.onClear();
+          UI.toast('🗑 Picks cleared');
+        } catch (e) {
+          UI.toast('❌ ' + e.message);
+        }
+        refreshView();
+      }, { confirmLabel: 'Clear picks' });
     });
     document.getElementById('btnSave')?.addEventListener('click', async () => {
       if (menPicks.filter(Boolean).length < 5)  { UI.toast('Please fill all 5 men\'s picks');   return; }
@@ -882,6 +894,10 @@ async function renderEventPicks(id, eid, data, pools) {
       if (!now || !Picks.isOpen(now, fresh.events)) throw new Error('Picks for this event have closed');
       await Participants.saveEventPicks(data.year, eid, id, men, women);
     },
+    onClear: open && doc ? async () => {
+      if (!(await Pins.unlock(participant))) throw new Error('Not cleared — your PIN is needed');
+      await Participants.clearEventPicks(data.year, eid, id);
+    } : null,
     countdown: open && close ? { ms: () => close - Date.now(), onExpire: () => { UI.toast('Picks are now closed'); refreshView(); } } : null
   });
 }

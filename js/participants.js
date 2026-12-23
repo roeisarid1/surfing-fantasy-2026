@@ -71,6 +71,22 @@ export const Participants = {
     Data.invalidate();
   },
 
+  /** Remove this participant's picks for an event (theirs, before the deadline), as if they never picked. */
+  async clearEventPicks(year, eventId, participantId) {
+    const { db, doc, writeBatch } = await fb();
+    const id = Picks.docId(year, eventId, participantId);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'predictions', id));
+    batch.delete(doc(db, 'picked', id));
+    try {
+      await batch.commit();
+    } catch (e) {
+      if (String(e?.code).includes('permission-denied')) throw new Error('Not cleared: picks have closed, or your PIN session ended. Reload and try again.');
+      throw e;
+    }
+    Data.invalidate();
+  },
+
   /** This participant's own saved picks for an event (their session can read them before the deadline). */
   async ownEventPicks(year, eventId, participantId) {
     const { db, doc, getDoc } = await fb();

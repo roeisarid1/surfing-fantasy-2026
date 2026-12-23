@@ -52,6 +52,7 @@ service cloud.firestore {
     // ---- Picks. Per-event docs (2027 on): <year>__<eventId>__<participantId>.
     //      Read: the owner any time; everyone else only once picks have closed.
     //      Write: only the owner, only before the deadline, stamped with the server time.
+//      The owner may also delete them (clear their picks) before the deadline.
     //      2026 docs (no "season" field) are read-only history.
     match /predictions/{id} {
       allow get: if resource == null
@@ -68,7 +69,10 @@ service cloud.firestore {
         && request.resource.data.women is list && request.resource.data.women.size() == 3
         && request.resource.data.updatedAt == request.time
         && beforeDeadline(request.resource.data.season, request.resource.data.eventId);
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || ('season' in resource.data
+            && isPlayer(resource.data.participantId)
+            && beforeDeadline(resource.data.season, resource.data.eventId));
     }
 
     // ---- "Has picked" markers (no names in them): public, so everyone sees who picked.
@@ -79,7 +83,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['season', 'eventId', 'participantId', 'updatedAt'])
         && request.resource.data.updatedAt == request.time
         && beforeDeadline(request.resource.data.season, request.resource.data.eventId);
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || ('season' in resource.data
+            && isPlayer(resource.data.participantId)
+            && beforeDeadline(resource.data.season, resource.data.eventId));
     }
 
     // ---- Deadlines, event edits, rankings overrides: public to read, admin to write.
