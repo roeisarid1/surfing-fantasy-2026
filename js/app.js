@@ -633,11 +633,12 @@ function pickChip(score, liveList, topN) {
    ============================================================ */
 function viewPredictions(id) {
   const year = selectedSeason();
-  const pool = loadSurferPool(year);   // in parallel with the league data
+  const pool = SEASONS[year]?.format === 'per-event' ? null : loadSurferPool(year);   // in parallel with the league data
+  const perEvent = SEASONS[year]?.format === 'per-event';
   showData(async data => {
     if (isPerEvent(data)) renderPicksHub(id, data);
     else renderClassicPicks(id, data, await pool);
-  }, { fresh: true });
+  }, { fresh: !perEvent });
 }
 
 function notFound(msg, back = '#/participants') {
@@ -748,10 +749,7 @@ async function mountHubPin(participant) {
     document.getElementById('pinAct').addEventListener('click', unlock);
     return;
   }
-  let mine = false;
-  try { mine = await Pins.isSignedInAs(participant); } catch { /* offline */ }
-  if (my !== _route || !host()) return;
-  if (mine) {
+  const showSignedIn = () => {
     host().innerHTML = `
       <div class="hub-pin__text"><strong>🔑 You're signed in as ${name} on this device.</strong> Your picks are visible to you; to everyone else only after they close.</div>
       <span class="hub-pin__actions">
@@ -760,12 +758,21 @@ async function mountHubPin(participant) {
       </span>`;
     document.getElementById('pinChange').addEventListener('click', () => Pins.change(participant).catch(e => UI.toast('❌ ' + e.message)));
     document.getElementById('pinOut').addEventListener('click', async () => { await Me.clear(); UI.toast('Signed out'); refreshView(); });
-  } else {
+  };
+  const showOther = () => {
     host().innerHTML = `
       <div class="hub-pin__text"><strong>🔑 ${name}'s picks are protected by a PIN.</strong></div>
       <button type="button" class="btn btn-secondary btn-sm" id="pinAct">It's me — enter PIN</button>`;
     document.getElementById('pinAct').addEventListener('click', unlock);
-  }
+  };
+  // Only this device's own participant is worth asking Firebase about (a big
+  // download): show the likely state at once, then confirm in the background.
+  if (Me.id() !== participant.id) { showOther(); return; }
+  showSignedIn();
+  let mine = true;
+  try { mine = await Pins.isSignedInAs(participant); } catch { /* offline: keep the hint */ }
+  if (my !== _route || !host()) return;
+  if (!mine) showOther();
 }
 
 function viewEventPicks(id, eid) {
@@ -801,7 +808,7 @@ async function renderEventPicks(id, eid, data, pools) {
 
   // While picks are open they're private: the database shows them only to
   // their owner, signed in with the PIN on this device.
-  if (open && (doc || Me.id() === id)) {
+  if (open && Me.id() === id) {
     const my = _route;
     let mine = false;
     try {
@@ -829,6 +836,8 @@ async function renderEventPicks(id, eid, data, pools) {
     });
     return;
   }
+
+  if (open) (window.requestIdleCallback || setTimeout)(() => { import('./firebase.js').catch(() => {}); });
 
   const shown = open ? doc : used;
   const score = ev.completed && used ? Scoring.scoreParticipantForEvent(used, ev) : null;
@@ -1386,17 +1395,7 @@ async function viewAdmin() {
   const list = data.participants;
   const perEvent = isPerEvent(data);
 
-  // The database only enforces deadlines it has been told about: publish them.
-  let deadlineNote = '';
-  if (perEvent) {
-    try {
-      const n = await Deadlines.sync(year, events);
-      deadlineNote = `<div class="notice">🔒 Picks deadlines are published to the database${n ? ` (${n} updated just now)` : ', all up to date'}. Saving picks is refused after them, and nobody can read others' picks before them. This updates by itself whenever you open this page.</div>`;
-    } catch (e) {
-      deadlineNote = `<div class="notice text-warn">⚠ Couldn't publish the picks deadlines: ${UI.esc(e.message)}</div>`;
-    }
-    if (my !== _route) return;
-  }
+  const deadlineNote = perEvent ? '<div class="notice" id="deadlineNote">🔒 Publishing the picks deadlines…</div>' : '';
 
   const rows = list.map(p => `
     <div class="participant-row" id="prow-${UI.esc(p.id)}">
@@ -1525,6 +1524,18 @@ async function viewAdmin() {
         }, { confirmLabel: 'Delete', typeToConfirm: btn.dataset.name });
       });
     });
+
+  // The database only enforces deadlines it has been told about: publish them
+  // (in the background, so the page shows at once).
+  if (perEvent) {
+    Deadlines.sync(year, events).then(n => {
+      const el = document.getElementById('deadlineNote');
+      if (el) el.innerHTML = `🔒 Picks deadlines are published to the database${n ? ` (${n} updated just now)` : ', all up to date'}. Saving picks is refused after them, and nobody can read others' picks before them. This updates by itself whenever you open this page.`;
+    }).catch(e => {
+      const el = document.getElementById('deadlineNote');
+      if (el) { el.classList.add('text-warn'); el.textContent = `⚠ Couldn't publish the picks deadlines: ${e.message}`; }
+    });
+  }
 
   document.getElementById('btnLogout')?.addEventListener('click', async () => {
     await Pins.adminSignOut().catch(() => {});
