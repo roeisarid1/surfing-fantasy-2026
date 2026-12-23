@@ -623,7 +623,7 @@ function mountPicker(opts) {
 }
 
 const rankIn = (list, name) =>
-  (list || []).find(s => s.name.trim().toLowerCase() === (name || '').trim().toLowerCase())?.rank || null;
+  (list || []).find(s => s.name.trim().toLowerCase() === String(name || '').trim().toLowerCase())?.rank || null;
 
 /** Chip for a locked pick: its points once scored, else where the surfer stands now. */
 function pickChip(score, liveList, topN) {
@@ -1365,6 +1365,7 @@ function viewRules() {
 async function viewAdmin() {
   // The flag only shapes the UI; the database checks the admin's sign-in.
   if (Storage.isAdmin() && !(await Pins.adminSignedIn().catch(() => false))) Storage.clearAdmin();
+  if (Storage.isAdmin()) Storage.setAdminDevice(true);
   if (!Storage.isAdmin()) {
     setView(`
       <div class="pin-box">
@@ -1385,6 +1386,7 @@ async function viewAdmin() {
       const err = await Pins.adminSignIn(val);
       if (!err) {
         Storage.setAdmin();
+        Storage.setAdminDevice(true);
         viewAdmin();
       } else {
         document.getElementById('pinError').textContent = err;
@@ -1556,6 +1558,7 @@ async function viewAdmin() {
   document.getElementById('btnLogout')?.addEventListener('click', async () => {
     await Pins.adminSignOut().catch(() => {});
     Storage.clearAdmin();
+    Storage.setAdminDevice(false);
     UI.toast('Logged out of admin');
     Router.navigate('/');
   });
@@ -1613,6 +1616,24 @@ Router
   .on('/admin',               go(() => viewAdmin()));
 
 Router.start();
+
+// On the admin's device, any visit (not only the Admin page) republishes the
+// picks deadlines when the schedule moved, at most once an hour, in the
+// background — so the database never enforces an old date for long.
+async function syncDeadlinesQuietly() {
+  if (!Storage.isAdminDevice()) return;
+  const KEY = 'sfl:deadlines-synced';
+  try { if (Date.now() - Number(localStorage.getItem(KEY) || 0) < 60 * 60 * 1000) return; } catch { return; }
+  try {
+    if (!(await Pins.adminSignedIn())) { Storage.setAdminDevice(false); return; }
+    const data = await Data.load(CURRENT_SEASON);
+    if (!isPerEvent(data)) return;
+    const n = await Deadlines.sync(CURRENT_SEASON, data.events);
+    localStorage.setItem(KEY, String(Date.now()));
+    if (n) console.info(`[Deadlines] ${n} updated`);
+  } catch (e) { console.warn('[Deadlines] sync:', e); }
+}
+window.addEventListener('load', () => setTimeout(() => (window.requestIdleCallback || setTimeout)(syncDeadlinesQuietly), 4000));
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker:', err)));

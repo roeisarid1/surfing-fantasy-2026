@@ -70,3 +70,10 @@ test('the pick pool only grows', () => {
   const out = mergeRoster([{ name: 'A', country: 'AUS' }], [{ name: 'a', country: 'AUS' }, { name: 'B', country: 'BRA', rank: 1 }]);
   assert.deepEqual(out, [{ name: 'A', country: 'AUS' }, { name: 'B', country: 'BRA' }]);
 });
+
+test('a placeholder event keeps its id when the real event takes its slot (new name and date)', () => {
+  const existing = [{ id: 'ct-event-01-2027', name: 'CT Event 1', order: 1, date: '2027-03-01', type: 'competition' }];
+  const s = buildSeason([{ number: 1, name: 'Real Pro', slug: 'real-pro', date: '2027-03-05', status: 'upcoming', completed: false }],
+    athletes([[]]), athletes([[]]), existing, 2027);
+  assert.equal(s.find(e => e.type === 'competition').id, 'ct-event-01-2027');
+});

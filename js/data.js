@@ -136,7 +136,12 @@ async function revealPicks(year, markers, events, getDoc) {
       const ev = events.find(e => e.id === m.eventId);
       if (ev && !Picks.isOpen(ev, events)) {
         const d = await getDoc(Picks.docId(year, m.eventId, m.participantId)).catch(() => null);
-        if (d && Array.isArray(d.men)) { const { id, ...rest } = d; Object.assign(entry, rest, { hidden: false }); }
+        if (d && Array.isArray(d.men) && Array.isArray(d.women)) {
+          const { id, ...rest } = d;
+          // Only names count: anything else (written around the app) shows as an empty slot.
+          const names = l => l.map(x => (typeof x === 'string' ? x.slice(0, 60) : ''));
+          Object.assign(entry, rest, { men: names(d.men), women: names(d.women), hidden: false });
+        }
       }
       (picks[m.eventId] ||= {})[m.participantId] = entry;
     }));

@@ -53,7 +53,8 @@ export const Scoring = {
     const predScoringRank = isSeason ? predictedRank : this._wslTier(predictedRank, topN);
     const rowScores = scoreMatrix[predScoringRank - 1];
     const maxPoints = rowScores[0];
-    if (!surferName) return { points: 0, actualRank: null, maxPoints };
+    // Anything but a name (bad data written around the app) scores nothing.
+    if (typeof surferName !== 'string' || !surferName.trim()) return { points: 0, actualRank: null, maxPoints };
 
     const actual = results.find(
       s => s.name.trim().toLowerCase() === surferName.trim().toLowerCase()
@@ -84,16 +85,26 @@ export const Scoring = {
     const men   = [];
     const women = [];
 
+    // The same surfer twice in one list scores once (the first slot).
+    const seen = new Set();
+    const once = (prefix, name) => {
+      if (typeof name !== 'string') return null;
+      const key = prefix + ':' + name.trim().toLowerCase();
+      if (seen.has(key)) return null;
+      seen.add(key);
+      return name;
+    };
+
     (predictions.men || []).forEach((name, i) => {
       const predictedRank = i + 1;
-      const { points, actualRank, maxPoints } = this._scorePick(predictedRank, name, eventData.men || [], 5, menMatrix, isSeason);
+      const { points, actualRank, maxPoints } = this._scorePick(predictedRank, once('men', name), eventData.men || [], 5, menMatrix, isSeason);
       total += points;
       men.push({ predictedRank, name, points, actualRank, maxPoints });
     });
 
     (predictions.women || []).forEach((name, i) => {
       const predictedRank = i + 1;
-      const { points, actualRank, maxPoints } = this._scorePick(predictedRank, name, eventData.women || [], 3, womenMatrix, isSeason);
+      const { points, actualRank, maxPoints } = this._scorePick(predictedRank, once('women', name), eventData.women || [], 3, womenMatrix, isSeason);
       total += points;
       women.push({ predictedRank, name, points, actualRank, maxPoints });
     });

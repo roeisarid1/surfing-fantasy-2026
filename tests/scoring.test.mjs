@@ -98,3 +98,15 @@ test('season summary names the champion, margin and bonus winner', () => {
   assert.equal(Scoring.isSeasonComplete([event, bonus]), true);
   assert.equal(Scoring.isSeasonComplete([event, { ...bonus, completed: false }]), false);
 });
+
+test('bad pick data scores nothing instead of breaking the table', () => {
+  const s = Scoring.scoreParticipantForEvent({ men: [1, null, 'A', { x: 1 }, 'B'], women: ['a', 7, 'b'] }, event);
+  assert.equal(s.men[0].points, 0);
+  assert.ok(s.total > 0);
+});
+
+test('the same surfer twice in one list scores once', () => {
+  const once = Scoring.scoreParticipantForEvent({ men: ['A', '', '', '', ''], women: ['', '', ''] }, event).total;
+  const twice = Scoring.scoreParticipantForEvent({ men: ['A', 'a ', '', '', ''], women: ['', '', ''] }, event).total;
+  assert.equal(twice, once);
+});

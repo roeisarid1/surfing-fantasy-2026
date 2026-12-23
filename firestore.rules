@@ -38,6 +38,15 @@ service cloud.firestore {
 
     function pickId(d) { return string(d.season) + '__' + d.eventId + '__' + d.participantId; }
 
+    // A surfer's name: text, 1-60 characters.
+    function okName(s) { return s is string && s.size() > 0 && s.size() <= 60; }
+    // Exactly n different surfers.
+    function okPicks(l, n) {
+      return l is list && l.size() == n && l.toSet().size() == n
+        && okName(l[0]) && okName(l[1]) && okName(l[2])
+        && (n == 3 || (okName(l[3]) && okName(l[4])));
+    }
+
     // ---- People: everyone sees the names; only the admin adds or edits them.
     //      A participant may only mark their own PIN as set.
     match /participants/{pid} {
@@ -65,8 +74,9 @@ service cloud.firestore {
         && id == pickId(request.resource.data)
         && request.resource.data.keys().hasOnly(['season', 'eventId', 'participantId', 'men', 'women', 'createdAt', 'updatedAt'])
         && request.resource.data.season is int
-        && request.resource.data.men is list && request.resource.data.men.size() == 5
-        && request.resource.data.women is list && request.resource.data.women.size() == 3
+        && okPicks(request.resource.data.men, 5)
+        && okPicks(request.resource.data.women, 3)
+        && (!('createdAt' in request.resource.data) || request.resource.data.createdAt is string)
         && request.resource.data.updatedAt == request.time
         && beforeDeadline(request.resource.data.season, request.resource.data.eventId);
       allow delete: if isAdmin()

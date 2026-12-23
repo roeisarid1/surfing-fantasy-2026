@@ -22,3 +22,10 @@ test('the manifest is valid JSON and its icons exist', () => {
   assert.equal(m.display, 'standalone');
   for (const i of m.icons) assert.ok(existsSync(new URL(i.src, root)), i.src);
 });
+
+test('the cache name matches the code (run node scripts/stamp-sw.js)', async () => {
+  const { createRequire } = await import('node:module');
+  const { cacheName } = createRequire(import.meta.url)('../scripts/stamp-sw.js');
+  const current = sw.match(/const CACHE = '([^']*)';/)[1];
+  assert.equal(current, cacheName(sw));
+});

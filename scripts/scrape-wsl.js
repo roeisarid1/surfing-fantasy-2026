@@ -130,7 +130,10 @@ function eventId(ev, existing, year, taken) {
   // attached to the event.
   const known =
     existing.find((e) => free(e) && e.name === ev.name) ||
-    existing.find((e) => free(e) && e.order === ev.number && e.date === ev.date);
+    existing.find((e) => free(e) && e.order === ev.number && e.date === ev.date) ||
+    // A placeholder (no WSL page yet) keeps its id when the real event shows
+    // up in its slot, even if the name and the date change together.
+    existing.find((e) => free(e) && e.order === ev.number && /^ct-event-\d+-/.test(e.id));
   if (known) return known.id;
 
   if (!ev.slug) return `ct-event-${String(ev.number).padStart(2, '0')}-${year}`;
@@ -322,7 +325,9 @@ async function scrapeSeason(year, isCurrent) {
 async function main() {
   const { CURRENT_SEASON } = await import('../js/seasons.js');
   // The workflow still passes YEAR (its manual-run input); scrape that too.
-  const years = [...new Set([CURRENT_SEASON, Number(process.env.YEAR) || null].filter(Boolean))];
+  // The workflow passes YEAR=2026 by default; only a manual run asks for another season.
+  const extra = process.env.GITHUB_EVENT_NAME === 'schedule' ? null : Number(process.env.YEAR) || null;
+  const years = [...new Set([CURRENT_SEASON, extra].filter(Boolean))];
   for (const year of years) await scrapeSeason(year, year === CURRENT_SEASON);
 
   for (const c of unmappedCountries()) {

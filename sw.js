@@ -2,14 +2,16 @@
    sw.js — Makes the site installable, fast on repeat visits, and
    able to open offline.
 
-   Code (scripts, styles, icons): served from the phone at once, and
-   refreshed in the background — a new deploy shows on the next visit.
+   Code (scripts, styles, icons): served from the phone at once, all
+   from one deploy. CACHE is named after the code (scripts/stamp-sw.js),
+   so a deploy changes this file; the browser then installs the new
+   worker, which fetches the whole new set — it shows on the next visit.
    The page itself and data/*.json (rankings, results): network first,
    so they're current; after 3 s without an answer, or offline, the
    last copy. Everything else (Firestore, Google Fonts, the Firebase
    SDK) goes straight to the network: data.js keeps its own snapshot.
    ============================================================ */
-const CACHE = 'sfl-v5';
+const CACHE = 'sfl-5585dcb909';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/data.js', 'js/scoring.js', 'js/pins.js', 'js/ui.js', 'js/chart.js',
@@ -32,7 +34,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   const fresh = req.mode === 'navigate' || url.pathname.includes('/data/');
-  e.respondWith(fresh ? networkFirst(req, e) : cacheFirst(req, e));
+  e.respondWith(fresh ? networkFirst(req, e) : cacheFirst(req));
 });
 
 /** From the network (asking the server, never a stale HTTP-cache copy) and into the cache. */
@@ -43,12 +45,10 @@ function fromNetwork(req, cache) {
   });
 }
 
-async function cacheFirst(req, e) {
+async function cacheFirst(req) {
   const cache = await caches.open(CACHE);
   const hit = await cache.match(req, { ignoreSearch: true });
-  const network = fromNetwork(req, cache);
-  e.waitUntil(network.then(() => {}, () => {}));
-  return hit || network;
+  return hit || fromNetwork(req, cache);
 }
 
 async function networkFirst(req, e) {
