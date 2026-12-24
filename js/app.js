@@ -1653,5 +1653,15 @@ async function syncDeadlinesQuietly() {
 window.addEventListener('load', () => setTimeout(() => (window.requestIdleCallback || setTimeout)(syncDeadlinesQuietly), 4000));
 
 if ('serviceWorker' in navigator) {
+  // A new deploy installs a new worker; when it takes over, reload once so the
+  // new version shows now, not on the next visit. (Not on the first install:
+  // there was no old version on screen.)
+  const hadWorker = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadWorker || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker:', err)));
 }

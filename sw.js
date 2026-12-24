@@ -11,7 +11,7 @@
    last copy. Everything else (Firestore, Google Fonts, the Firebase
    SDK) goes straight to the network: data.js keeps its own snapshot.
    ============================================================ */
-const CACHE = 'sfl-e4b0845459';
+const CACHE = 'sfl-c694445d76';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/data.js', 'js/scoring.js', 'js/pins.js', 'js/ui.js', 'js/chart.js',
@@ -20,7 +20,12 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // 'reload': straight from the server. The browser's own cache may still hold
+  // the previous deploy's files for a while (GitHub Pages: max-age=600), and
+  // whatever lands here is served until the next deploy.
+  e.waitUntil(caches.open(CACHE)
+    .then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
