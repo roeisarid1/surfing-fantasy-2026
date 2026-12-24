@@ -19,6 +19,7 @@ window._Scoring = Scoring;
 
 function setView(html) {
   UI.stopCountdown();
+  stopLiveRefresh();
   const y = selectedSeason();
   const archive = y !== CURRENT_SEASON
     ? `<div class="archive-bar">You're looking at the ${y} season. <button type="button" class="linklike" data-season="${CURRENT_SEASON}">Back to ${CURRENT_SEASON} →</button></div>`
@@ -216,11 +217,12 @@ function meCard(data) {
     </div>`;
 }
 
-/** Once an event's picks close: a way in to see everyone's. */
+/** Once an event's picks close: a way in to see everyone's (while it runs: the live board). */
 function revealCard(data) {
   if (!isPerEvent(data)) return '';
   const ev = Picks.competitions(data.events).find(e => !e.completed && !Picks.isOpen(e, data.events));
   if (!ev) return '';
+  if (Scoring.isLive(ev)) return liveCard(data, ev);
   const live = ev.status === 'live' || ev.status === 'on';
   return `
     <a class="card section-gap reveal-cta" href="#/reveal/${UI.esc(ev.id)}">
@@ -319,6 +321,8 @@ function viewDashboard() {
           <span class="hero-next__time">${heroDuration(nextClose - Date.now())}</span>
         </div>` : '';
 
+    // While an event runs, its live board is what everyone opens the app for.
+    const liveFirst = isPerEvent(data) && Picks.competitions(events).some(e => Scoring.isLive(e) && !Picks.isOpen(e, events));
     setView(`
       <div class="page-header${hero ? ' page-header--hero' : ''}">
         <div>
@@ -328,8 +332,9 @@ function viewDashboard() {
       </div>
       ${installCard()}
       ${hallOfFame(data)}
+      ${liveFirst ? revealCard(data) : ''}
       ${meCard(data)}
-      ${revealCard(data)}
+      ${liveFirst ? '' : revealCard(data)}
       ${picksOpenCard(data)}
       <div class="card-grid">
         <div class="stat-card"><div class="stat-card__value">${participants.length}</div><div class="stat-card__label">Participants</div></div>
@@ -941,6 +946,11 @@ function renderReveal(eid, data) {
     return;
   }
 
+  if (Scoring.isLive(ev)) {
+    renderLive(ev, data, head.replace('👀 ', '<span class="pill pill--live">Live</span> '));
+    return;
+  }
+
   const resolve = Picks.resolver(data);
   const live = isSeason
     ? { men: data.rankings.men.data, women: data.rankings.women.data }
@@ -975,6 +985,132 @@ function renderReveal(eid, data) {
     ? 'Next to each pick: where the surfer finished and the points it earned.'
     : live ? `Next to each pick: where the surfer stands ${isSeason ? 'in the world ranking' : 'in the event'} right now.` : 'Points appear once the results are in.';
   setView(head + `<p class="hint">${hint}</p><div class="reveal-grid">${cards}</div>`);
+}
+
+/* ============================================================
+   LIVE — an event that is running
+   ============================================================ */
+
+/** Everyone with picks for `ev`: what's certain, what's still possible, and the season with it. */
+function liveRows(data, ev) {
+  const resolve = Picks.resolver(data);
+  const season = Scoring.buildCumulativeLeaderboard(data.participants, resolve, data.events, hasPicksFor(data));
+  const seasonOf = new Map(season.map(r => [r.participant.id, r.total]));
+  const rows = data.participants
+    .map(p => {
+      const used = resolve(p.id, ev);
+      return { p, used, live: used ? Scoring.liveEventScore(used, ev) : null, season: seasonOf.get(p.id) || 0 };
+    })
+    .filter(r => r.live);
+  rows.sort((a, b) => b.live.min - a.live.min || b.live.max - a.live.max || a.p.name.localeCompare(b.p.name));
+  rows.forEach((r, i) => { r.rank = i > 0 && r.live.min === rows[i - 1].live.min ? rows[i - 1].rank : i + 1; });
+  return rows;
+}
+
+/** One dot per pick: men first, then women. Filled = still in. */
+function liveDots(live) {
+  return `<span class="live-dots" aria-hidden="true">${[...live.men, ...live.women]
+    .map((p, i) => `${i === live.men.length ? '<span class="live-dots__gap"></span>' : ''}<span class="live-dot live-dot--${p.state}"></span>`).join('')}</span>`;
+}
+
+function liveRow(row, ev) {
+  const mine = row.p.id === Me.id();
+  const { min, max, alive, total } = row.live;
+  return `
+    <a class="live-row${mine ? ' live-row--me' : ''}" href="#/picks/${UI.esc(row.p.id)}/${UI.esc(ev.id)}">
+      ${UI.rankBadge(row.rank)}
+      <span class="live-row__who">
+        <span class="live-row__name">${UI.esc(row.p.name)}${mine ? ' <span class="live-row__you">you</span>' : ''}</span>
+        <span class="live-row__sub">${liveDots(row.live)}<span>${alive ? `${alive} of ${total} still in` : 'All out'}</span></span>
+      </span>
+      <span class="live-row__pts">
+        <strong>${min}<small>pts</small></strong>
+        <span>${max > min ? `up to ${max}` : 'final'}</span>
+      </span>
+    </a>`;
+}
+
+function liveCard(data, ev) {
+  const rows = liveRows(data, ev);
+  return `
+    <section class="card section-gap live-card">
+      <div class="live-card__head">
+        <span class="pill pill--live">Live</span>
+        <h2>${UI.esc(ev.name)}</h2>
+      </div>
+      ${rows.length ? rows.map(r => liveRow(r, ev)).join('') : '<p class="text-dim small">No one has picks for this event.</p>'}
+      <a href="#/live/${UI.esc(ev.id)}" class="card-link">Follow it live: every pick, who's still in →</a>
+    </section>`;
+}
+
+/** Chip for a pick in a running event. */
+function liveChip(pick) {
+  if (pick.state === 'out') {
+    return `<span class="pill ${pick.points ? 'pill--yellow' : 'pill--gray'} live-chip--out">Out · ${UI.ordinal(pick.actualRank)}${pick.points ? ` · ${pick.points} pts` : ''}</span>`;
+  }
+  if (pick.state === 'in') return `<span class="pill pill--green live-chip--in">In · up to ${pick.best}</span>`;
+  return '';
+}
+
+// While a live page is open: fetch WSL's latest every couple of minutes.
+const LIVE_REFRESH_MS = 2 * 60 * 1000;
+let _liveTimer = null;
+function stopLiveRefresh() { clearInterval(_liveTimer); _liveTimer = null; }
+function startLiveRefresh() {
+  stopLiveRefresh();
+  const my = _route;
+  _liveTimer = setInterval(() => {
+    if (my !== _route) { stopLiveRefresh(); return; }
+    if (document.visibilityState !== 'visible') return;
+    const before = Data.peek(selectedSeason());
+    Data.load(selectedSeason(), { force: true })
+      .then(fresh => { if (my === _route && !sameData(before, fresh)) refreshView(); })
+      .catch(() => {});
+  }, LIVE_REFRESH_MS);
+}
+
+function renderLive(ev, data, head) {
+  const rows = liveRows(data, ev);
+  const board = rows.length
+    ? rows.map(r => liveRow(r, ev)).join('')
+    : '<p class="text-dim small">No one has picks for this event.</p>';
+
+  const seasonRows = [...rows].sort((a, b) => (b.season + b.live.min) - (a.season + a.live.min) || a.p.name.localeCompare(b.p.name));
+  const seasonList = seasonRows.map((r, i) => `
+    <li><span class="live-season__rank">${i + 1}</span><span class="live-season__name">${UI.esc(r.p.name)}</span>
+      <span class="live-season__pts">${r.season + r.live.min}${r.live.max > r.live.min ? `<small> / ${r.season + r.live.max}</small>` : ''}</span></li>`).join('');
+
+  const pickList = (row, prefix) => `<ol class="reveal-list">${row.live[prefix].map((pick, i) => `
+      <li class="live-pick live-pick--${pick.state}"><span class="reveal-list__rank">${UI.ordinal(i + 1)}</span><span class="reveal-list__name">${UI.esc(pick.name || '—')}</span>${liveChip(pick)}</li>`).join('')}</ol>`;
+  const cards = rows.map(row => `
+    <div class="card reveal-card">
+      <div class="reveal-card__head">
+        <a class="reveal-card__name" href="#/picks/${UI.esc(row.p.id)}/${UI.esc(ev.id)}">${UI.esc(row.p.name)}</a>
+        <strong class="reveal-card__pts">${row.live.min}${row.live.max > row.live.min ? `<small class="text-dim"> / ${row.live.max}</small>` : ''}</strong>
+      </div>
+      ${row.used.carriedFrom ? `<div class="ev-section__carried">↺ carried from ${UI.esc(shortEventName(row.used.carriedFrom))}</div>` : ''}
+      <div class="reveal-card__label">🏄 Men</div>${pickList(row, 'men')}
+      <div class="reveal-card__label">🏄‍♀️ Women</div>${pickList(row, 'women')}
+    </div>`).join('');
+
+  const placed = (ev.men?.length || 0) + (ev.women?.length || 0);
+  setView(head + `
+    <div class="live-layout">
+      <section class="card live-board">
+        <div class="card-head card-head--pad"><h2>Event points</h2><span class="pill pill--live">Live</span></div>
+        <div class="live-board__rows">${board}</div>
+        <p class="live-note">${placed ? 'The big number is what each player is sure of already; "up to" is the most they can still reach.' : `Nobody has lost a heat yet${ev.status === 'standby' ? ' (it\'s a lay day)' : ''}, so every pick is still in.`}</p>
+      </section>
+      <section class="card live-season">
+        <div class="card-head card-head--pad"><h2>Season, if it ends like this</h2></div>
+        <ol class="live-season__list">${seasonList}</ol>
+        <p class="live-note">Season points so far, plus what's certain from ${UI.esc(shortEventName(ev))}.</p>
+      </section>
+    </div>
+    <h2 class="live-heading">Every pick</h2>
+    <div class="reveal-grid">${cards}</div>
+    <p class="hint">Results come from the WSL site every 30 minutes; this page refreshes itself.</p>`);
+  startLiveRefresh();
 }
 
 /* ============================================================
@@ -1044,7 +1180,9 @@ function renderEvents(data) {
         const close = Picks.closesAt(event, events);
         picksLine = Picks.isOpen(event, events, now)
           ? `<div class="event-card__picks">🎯 Picks close ${close ? `${fmtClose(close)} · ${UI.fmtDuration(close - now)} left` : 'when the event starts'} · <strong>${pickedCount(data, event)}/${participants.length}</strong> picked</div>`
-          : `<div class="event-card__picks">🔒 Picks closed · <a href="#/reveal/${UI.esc(event.id)}">👀 See everyone's picks</a></div>`;
+          : Scoring.isLive(event)
+            ? `<div class="event-card__picks"><a class="btn btn-primary btn-sm" href="#/live/${UI.esc(event.id)}">● Follow live</a> who's still in, points so far</div>`
+            : `<div class="event-card__picks">🔒 Picks closed · <a href="#/reveal/${UI.esc(event.id)}">👀 See everyone's picks</a></div>`;
       }
       return `
         <div class="event-card event-card--pending${event.status === 'canceled' ? ' event-card--canceled' : ''}${live ? ' event-card--live' : ''}">
@@ -1630,6 +1768,7 @@ Router
   .on('/predictions/:id',     go(params => viewPredictions(params.id)))
   .on('/picks/:id/:eid',      go(params => viewEventPicks(params.id, params.eid)))
   .on('/reveal/:eid',         go(params => viewReveal(params.eid)))
+  .on('/live/:eid',           go(params => viewReveal(params.eid)))
   .on('/admin',               go(() => viewAdmin()));
 
 Router.start();

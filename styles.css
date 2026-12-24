@@ -911,6 +911,66 @@ tbody th.matrix__name { font-weight: 700; display: flex; align-items: center; ga
 .reveal-list__rank { width: 32px; flex-shrink: 0; font-family: var(--font-display); font-weight: 800; font-style: italic; font-size: 16px; color: var(--text-dim); }
 .reveal-list__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 
+/* ---------- Live: an event that is running ---------- */
+.card.live-card { padding: 0; overflow: hidden; border-top: 4px solid var(--red); }
+.live-card__head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 10px; }
+.live-card__head h2 { margin: 0; font-size: 26px; }
+.live-card .card-link { display: block; padding: 12px 20px 16px; }
+
+.live-row {
+  display: flex; align-items: center; gap: 14px;
+  padding: 12px 20px; border-top: 1px solid var(--border); color: var(--text);
+}
+.live-row:hover { background: var(--card-hover); color: var(--text); }
+.live-row--me { background: var(--blue-wash); }
+.live-row--me:hover { background: var(--blue-wash); }
+.live-row__who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.live-row__name { font-family: var(--font-display); font-weight: 700; font-size: 22px; line-height: 1.1; }
+.live-row__you {
+  font-family: var(--font-body); font-size: 12px; font-weight: 700; color: var(--blue-dim);
+  background: var(--card); border: 1px solid var(--blue); border-radius: 999px; padding: 1px 7px; vertical-align: 3px;
+}
+.live-row__sub { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); }
+.live-row__pts { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; line-height: 1; }
+.live-row__pts strong { font-family: var(--font-display); font-weight: 800; font-style: italic; font-size: 34px; }
+.live-row__pts strong small { font-size: 14px; font-style: normal; font-weight: 700; color: var(--text-muted); margin-left: 3px; }
+.live-row__pts span { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-top: 4px; }
+
+.live-dots { display: inline-flex; align-items: center; gap: 3px; }
+.live-dots__gap { width: 5px; }
+.live-dot { width: 9px; height: 9px; border-radius: 50%; }
+.live-dot--in { background: var(--green); }
+.live-dot--out { background: transparent; box-shadow: inset 0 0 0 1.5px var(--border-2); }
+.live-dot--empty { background: var(--border); }
+
+.live-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 28px; }
+.card.live-board, .card.live-season { padding: 0; overflow: hidden; }
+.live-board .card-head, .live-season .card-head { margin: 0; }
+.live-board .live-row:first-child { border-top: 1px solid var(--border); }
+.live-note { margin: 0; padding: 12px 20px 16px; font-size: 13px; color: var(--text-muted); border-top: 1px solid var(--border); }
+.live-season__list { list-style: none; margin: 0; padding: 0; }
+.live-season__list li { display: flex; align-items: baseline; gap: 12px; padding: 10px 20px; border-top: 1px solid var(--border); }
+.live-season__rank { width: 18px; font-family: var(--font-display); font-weight: 800; font-style: italic; font-size: 18px; color: var(--text-dim); }
+.live-season__name { flex: 1; font-weight: 700; }
+.live-season__pts { font-family: var(--font-display); font-weight: 800; font-size: 22px; }
+.live-season__pts small { font-size: 15px; font-weight: 700; color: var(--text-dim); }
+.live-heading { font-size: 26px; margin: 0 0 12px; }
+.live-pick--out .reveal-list__name { color: var(--text-dim); text-decoration: line-through; text-decoration-color: var(--border-2); }
+.picks-top__title .pill--live { vertical-align: 5px; margin-right: 6px; }
+
+@media (max-width: 960px) {
+  .live-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 680px) {
+  .live-row { padding: 12px 16px; gap: 12px; }
+  .live-row__name { font-size: 20px; }
+  .live-row__pts strong { font-size: 30px; }
+  .live-card__head { padding: 14px 16px 8px; }
+  .live-card__head h2 { font-size: 22px; }
+  .live-card .card-link, .live-note { padding-left: 16px; padding-right: 16px; }
+  .live-season__list li { padding: 10px 16px; }
+}
+
 /* ---------- Rules ---------- */
 .rules { padding: 26px 28px; }
 .rules-grid { display: grid; gap: 14px; align-items: start; }

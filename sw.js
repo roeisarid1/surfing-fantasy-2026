@@ -11,7 +11,7 @@
    last copy. Everything else (Firestore, Google Fonts, the Firebase
    SDK) goes straight to the network: data.js keeps its own snapshot.
    ============================================================ */
-const CACHE = 'sfl-c694445d76';
+const CACHE = 'sfl-7918be10e2';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/data.js', 'js/scoring.js', 'js/pins.js', 'js/ui.js', 'js/chart.js',

@@ -112,6 +112,108 @@ export const Scoring = {
     return { total, men, women };
   },
 
+  /* ---- Live: an event that is running ---- */
+
+  /** WSL runs it now (a lay day included) and it isn't over: its placings fill in as surfers lose. */
+  isLive(ev) {
+    return !!ev && ev.type !== 'season' && !ev.completed && ['live', 'on', 'standby'].includes(ev.status);
+  },
+
+  // The places that can score, and how many surfers share each (3rd and 5th are ties).
+  _TOP_PLACES: [[1, 1], [2, 1], [3, 2], [5, 4]],
+  _OUTSIDE: 9,   // any place from 9th down scores nothing (women: from 5th)
+
+  /** One list's score, with a duplicate name scoring once (as in scoreParticipantForEvent). */
+  _scoreList(list, results, topN, matrix) {
+    const seen = new Set();
+    let total = 0;
+    const picks = (list || []).map((name, i) => {
+      const key = typeof name === 'string' ? name.trim().toLowerCase() : null;
+      const first = key && !seen.has(key);
+      if (key) seen.add(key);
+      const r = this._scorePick(i + 1, first ? name : null, results, topN, matrix, false);
+      total += r.points;
+      return r;
+    });
+    return { total, picks };
+  },
+
+  /**
+   * One gender of a running event. A pick with a placing is out and its
+   * points are final; a pick without one is still in, and can still finish
+   * at any place that has room — not below the round being surfed now.
+   * min/max: the fewest and most points the list can end with, trying every
+   * way the surfers still in can finish (at most 5 of them, so it's cheap).
+   */
+  _liveList(list, results, topN, matrix) {
+    results = results || [];
+    const key = n => (typeof n === 'string' ? n.trim().toLowerCase() : '');
+    const placed = new Map(results.map(s => [key(s.name), s.rank]));
+    const lowest = results.length ? Math.min(...results.map(s => s.rank)) : Infinity;
+    const taken = r => results.filter(s => s.rank === r).length;
+
+    // Places still open to a surfer who is in.
+    const open = this._TOP_PLACES
+      .filter(([r, n]) => r <= lowest && taken(r) < n)
+      .map(([r, n]) => ({ rank: r, room: n - taken(r) }));
+    const outsideOpen = lowest > this._OUTSIDE || (lowest === this._OUTSIDE && taken(this._OUTSIDE) < 8) || open.length === 0;
+    if (outsideOpen) open.push({ rank: this._OUTSIDE, room: Infinity });
+
+    const alive = [...new Set((list || []).map(key).filter(k => k && !placed.has(k)))];
+    const nameOf = k => (list || []).find(n => key(n) === k);
+
+    let min = Infinity, max = -Infinity;
+    const assigned = [];
+    const walk = i => {
+      if (i === alive.length) {
+        const t = this._scoreList(list, results.concat(assigned), topN, matrix).total;
+        if (t < min) min = t;
+        if (t > max) max = t;
+        return;
+      }
+      for (const slot of open) {
+        if (slot.room === 0) continue;
+        slot.room--;
+        assigned.push({ name: nameOf(alive[i]), rank: slot.rank });
+        walk(i + 1);
+        assigned.pop();
+        slot.room++;
+      }
+    };
+    walk(0);
+
+    const now = this._scoreList(list, results, topN, matrix);
+    const picks = (list || []).map((name, i) => {
+      const k = key(name);
+      const base = { predictedRank: i + 1, name, maxPoints: now.picks[i].maxPoints };
+      if (!k) return { ...base, state: 'empty', points: 0 };
+      if (placed.has(k)) return { ...base, state: 'out', actualRank: placed.get(k), points: now.picks[i].points };
+      // On its own: the most this pick can still bring.
+      const best = Math.max(0, ...open.map(o => this._scorePick(i + 1, name, [{ name, rank: o.rank }], topN, matrix, false).points));
+      return { ...base, state: 'in', points: 0, best };
+    });
+    return { min, max, picks, alive: picks.filter(p => p.state === 'in').length };
+  },
+
+  /**
+   * Where a participant stands in a running event.
+   * Returns { min, max, men, women, alive, total } — min: points already
+   * certain; max: the most still possible; alive / total: picks still in.
+   */
+  liveEventScore(predictions, ev) {
+    if (!predictions || !ev) return null;
+    const men = this._liveList(predictions.men, ev.men, 5, this.EVENT_MEN_SCORES);
+    const women = this._liveList(predictions.women, ev.women, 3, this.EVENT_WOMEN_SCORES);
+    return {
+      min: men.min + women.min,
+      max: men.max + women.max,
+      men: men.picks,
+      women: women.picks,
+      alive: men.alive + women.alive,
+      total: men.picks.length + women.picks.length
+    };
+  },
+
   /**
    * picksOf: (participantId, event) → picks | null  (see Picks.resolver), or —
    * for one set of picks all season — a { participantId: picks } map.

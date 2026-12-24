@@ -322,8 +322,36 @@ async function scrapeSeason(year, isCurrent) {
   }
 }
 
+/**
+ * The workflow wakes every 30 minutes. Outside an event's days that's far
+ * more than needed, so a scheduled run only scrapes on the 3-hour mark —
+ * unless an event is on, or starts within a day (then: every run, so the
+ * live board stays close to WSL's).
+ */
+function eventWindowOpen(events, now = new Date()) {
+  const DAY = 86400000;
+  return events.some((e) => {
+    if (e.type === 'season' || e.completed || e.status === 'canceled') return false;
+    if (['live', 'on', 'standby'].includes(e.status)) return true;
+    const start = Date.parse(e.date);
+    return Number.isFinite(start) && start - now.getTime() < DAY && now.getTime() - start < 21 * DAY;
+  });
+}
+
+function shouldSkipScheduledRun(year, now = new Date()) {
+  if (process.env.GITHUB_EVENT_NAME !== 'schedule') return false;
+  if (now.getUTCHours() % 3 === 0 && now.getUTCMinutes() < 30) return false;
+  const file = path.join(yearDir(year), 'season.json');
+  const events = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+  return !eventWindowOpen(events, now);
+}
+
 async function main() {
   const { CURRENT_SEASON } = await import('../js/seasons.js');
+  if (shouldSkipScheduledRun(CURRENT_SEASON)) {
+    console.log('No event on or about to start — skipping (the next 3-hour run scrapes).');
+    return;
+  }
   // The workflow still passes YEAR (its manual-run input); scrape that too.
   // The workflow passes YEAR=2026 by default; only a manual run asks for another season.
   const extra = process.env.GITHUB_EVENT_NAME === 'schedule' ? null : Number(process.env.YEAR) || null;
@@ -344,4 +372,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { buildSeason, rankingsBelongToSeason, mergeRoster, SEASON_BONUS_ID };
+module.exports = { buildSeason, rankingsBelongToSeason, mergeRoster, eventWindowOpen, SEASON_BONUS_ID };

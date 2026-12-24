@@ -77,3 +77,14 @@ test('a placeholder event keeps its id when the real event takes its slot (new n
     athletes([[]]), athletes([[]]), existing, 2027);
   assert.equal(s.find(e => e.type === 'competition').id, 'ct-event-01-2027');
 });
+
+test('the 30-minute scrape runs only around an event', () => {
+  const { eventWindowOpen } = require('../scripts/scrape-wsl.js');
+  const now = new Date('2027-03-24T20:00:00Z');
+  const ev = (o) => ({ type: 'competition', completed: false, status: 'upcoming', date: '2027-06-01', ...o });
+  assert.equal(eventWindowOpen([ev({})], now), false);
+  assert.equal(eventWindowOpen([ev({ date: '2027-03-25' })], now), true);        // starts tomorrow
+  assert.equal(eventWindowOpen([ev({ status: 'standby', date: '2027-03-10' })], now), true);
+  assert.equal(eventWindowOpen([ev({ date: '2027-03-10', completed: true, status: 'over' })], now), false);
+  assert.equal(eventWindowOpen([ev({ date: '2027-03-25', type: 'season' })], now), false);
+});
