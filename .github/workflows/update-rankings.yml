@@ -2,9 +2,9 @@ name: Update WSL rankings
 
 on:
   schedule:
-    # Every 3 hours (UTC) — often enough to follow a running event's placings
-    # and to flip it to completed soon after WSL calls it.
-    - cron: '0 */3 * * *'
+    # Every 30 minutes. The script itself scrapes only every 3 hours unless an
+    # event is on or about to start — then every run, for the live board.
+    - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
       year:
