@@ -66,10 +66,17 @@
     <!-- ===== TOP NAV ===== -->
     <header class="nav">
       <a href="#/" class="nav__brand">
-        <svg class="nav__mark" viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="6" fill="#0b63ce" />
-          <path d="M4 21c3.5 0 4.6-8.5 11-8.5 4.6 0 6.6 3.3 5.4 6-1 2.2-4.2 2.2-4.9.2-.5-1.4.6-2.6 2-2.3" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M4 25.5h24" stroke="#ffd400" stroke-width="2.6" stroke-linecap="round" />
+        <svg class="nav__mark" viewBox="0 0 512 512" aria-hidden="true">
+          <defs>
+            <clipPath id="navMarkClip"><rect width="512" height="512" rx="112" /></clipPath>
+            <linearGradient id="navMarkBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d5a96" /><stop offset="1" stop-color="#0a3157" /></linearGradient>
+          </defs>
+          <g clip-path="url(#navMarkClip)">
+            <rect width="512" height="512" fill="url(#navMarkBg)" />
+            <circle cx="168" cy="176" r="60" fill="#ffd400" />
+            <path fill="#1877e8" d="M270 512 C252 450 262 372 292 330 C306 386 352 424 512 418 L512 512 Z" />
+            <path fill="#fff" d="M0 512 L0 404 C104 400 170 274 262 220 C336 176 424 192 452 262 C470 308 448 352 404 358 C366 363 342 334 350 304 C356 281 384 272 401 287 C392 254 352 240 318 258 C266 287 248 400 284 512 Z" />
+          </g>
         </svg>
         <span class="nav__title">Surf League</span>
       </a>

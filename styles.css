@@ -123,7 +123,7 @@ strong { font-weight: 700; }
   color: var(--on-ink);
 }
 .nav__brand:hover { color: var(--on-ink); }
-.nav__mark { width: 30px; height: 30px; flex-shrink: 0; display: block; }
+.nav__mark { width: 34px; height: 34px; flex-shrink: 0; display: block; }
 .nav__wave { display: none; }
 .nav__title {
   font-family: var(--font-display);
@@ -971,6 +971,25 @@ tbody th.matrix__name { font-weight: 700; display: flex; align-items: center; ga
   .live-season__list li { padding: 10px 16px; }
 }
 
+/* ---------- Who picked who ---------- */
+.wpw { margin-bottom: 28px; align-items: start; }
+.wpw-col { padding: 18px 20px 8px; }
+.wpw-list { list-style: none; margin: 0; padding: 0; }
+.wpw-row { padding: 10px 0; border-top: 1px solid var(--border); }
+.wpw-row:first-child { border-top: 0; }
+.wpw-row__top { display: flex; align-items: center; gap: 8px; }
+.wpw-row__name { flex: 1; min-width: 0; font-weight: 700; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wpw-row__count { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.wpw-row__solo { font-size: 12px; font-weight: 700; color: var(--blue-dim); background: var(--blue-wash); border-radius: 999px; padding: 2px 8px; }
+.wpw-row__who { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.wpw-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 6px;
+  border: 1px solid var(--border); border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--card);
+}
+.wpw-chip i { width: 8px; height: 8px; border-radius: 50%; }
+.wpw-chip small { color: var(--text-dim); font-weight: 600; }
+.wpw-row--out .wpw-row__name { color: var(--text-dim); text-decoration: line-through; text-decoration-color: var(--border-2); }
+
 /* ---------- Rules ---------- */
 .rules { padding: 26px 28px; }
 .rules-grid { display: grid; gap: 14px; align-items: start; }
@@ -1086,7 +1105,7 @@ tbody th.matrix__name { font-weight: 700; display: flex; align-items: center; ga
 @media (max-width: 400px) {
   .nav { gap: 8px; }
   .nav__title { font-size: 19px; }
-  .nav__mark { width: 26px; height: 26px; }
+  .nav__mark { width: 30px; height: 30px; }
   .nav__season { padding: 3px 5px; font-size: 15px; }
   .rules-table td, .rules-table th { padding: 6px 5px !important; }
 }

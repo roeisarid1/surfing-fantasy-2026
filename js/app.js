@@ -984,7 +984,8 @@ function renderReveal(eid, data) {
   const hint = ev.completed
     ? 'Next to each pick: where the surfer finished and the points it earned.'
     : live ? `Next to each pick: where the surfer stands ${isSeason ? 'in the world ranking' : 'in the event'} right now.` : 'Points appear once the results are in.';
-  setView(head + `<p class="hint">${hint}</p><div class="reveal-grid">${cards}</div>`);
+  const wpw = isSeason ? '' : whoPickedWho(ev, rows.filter(r => r.used), data.participants);
+  setView(head + `<p class="hint">${hint}</p><div class="reveal-grid">${cards}</div>${wpw ? `<div class="section-gap"></div>${wpw}` : ''}`);
 }
 
 /* ============================================================
@@ -1041,6 +1042,52 @@ function liveCard(data, ev) {
       ${rows.length ? rows.map(r => liveRow(r, ev)).join('') : '<p class="text-dim small">No one has picks for this event.</p>'}
       <a href="#/live/${UI.esc(ev.id)}" class="card-link">Follow it live: every pick, who's still in →</a>
     </section>`;
+}
+
+/**
+ * Who picked who: every surfer someone picked, with the players who did
+ * (and in which slot). Most-picked first; a surfer only one player has is
+ * marked, since that pick alone can swing the event.
+ */
+function whoPickedWho(ev, entries, participants) {
+  const colorOf = colorMap(participants);
+  const key = n => String(n || '').trim().toLowerCase();
+  const block = (prefix, label) => {
+    const by = new Map();
+    for (const { p, used } of entries) {
+      (used?.[prefix] || []).forEach((name, i) => {
+        if (!key(name)) return;
+        if (!by.has(key(name))) by.set(key(name), { name, who: [] });
+        const s = by.get(key(name));
+        if (!s.who.some(w => w.p.id === p.id)) s.who.push({ p, slot: i + 1 });
+      });
+    }
+    const results = ev[prefix] || [];
+    const list = [...by.values()].sort((a, b) => b.who.length - a.who.length || a.name.localeCompare(b.name));
+    const rows = list.map(s => {
+      const rank = rankIn(results, s.name);
+      const state = ev.completed
+        ? (rank ? `<span class="pill pill--gray">${UI.ordinal(rank)}</span>` : '')
+        : Scoring.isLive(ev)
+          ? (rank ? `<span class="pill pill--gray">Out · ${UI.ordinal(rank)}</span>` : '<span class="pill pill--green">In</span>')
+          : '';
+      const solo = s.who.length === 1 && entries.length > 1;
+      return `
+        <li class="wpw-row${!ev.completed && rank ? ' wpw-row--out' : ''}">
+          <div class="wpw-row__top">
+            <span class="wpw-row__name">${UI.esc(s.name)}</span>
+            ${solo ? `<span class="wpw-row__solo">Only ${UI.esc(s.who[0].p.name)}</span>` : `<span class="wpw-row__count">${s.who.length} of ${entries.length}</span>`}
+            ${state}
+          </div>
+          <div class="wpw-row__who">${s.who.map(w => `<span class="wpw-chip"><i style="background:${colorOf(w.p.id)}"></i>${UI.esc(w.p.name)}<small>${UI.ordinal(w.slot)}</small></span>`).join('')}</div>
+        </li>`;
+    }).join('');
+    return `<div class="card wpw-col"><h3 class="card-label">${label}</h3><ol class="wpw-list">${rows || '<li class="text-dim small">No picks</li>'}</ol></div>`;
+  };
+  if (!entries.length) return '';
+  return `
+    <h2 class="live-heading">Who picked who</h2>
+    <div class="grid-2 wpw">${block('men', '🏄 Men')}${block('women', '🏄‍♀️ Women')}</div>`;
 }
 
 /** Chip for a pick in a running event. */
@@ -1107,6 +1154,7 @@ function renderLive(ev, data, head) {
         <p class="live-note">Season points so far, plus what's certain from ${UI.esc(shortEventName(ev))}.</p>
       </section>
     </div>
+    ${whoPickedWho(ev, rows, data.participants)}
     <h2 class="live-heading">Every pick</h2>
     <div class="reveal-grid">${cards}</div>
     <p class="hint">Results come from the WSL site every 30 minutes; this page refreshes itself.</p>`);

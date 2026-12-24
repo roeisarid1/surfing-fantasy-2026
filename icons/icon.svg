@@ -1,7 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#04213b"/>
-  <g transform="translate(64 28) scale(12)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M4 21c3.5 0 4.6-8.5 11-8.5 4.6 0 6.6 3.3 5.4 6-1 2.2-4.2 2.2-4.9.2-.5-1.4.6-2.6 2-2.3" stroke="#ffffff" stroke-width="2.6"/>
-    <path d="M4 25.5h24" stroke="#ffd400" stroke-width="2.6"/>
-  </g>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d4378"/><stop offset="1" stop-color="#04213b"/></linearGradient>
+    <linearGradient id="tube" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1877e8"/><stop offset="1" stop-color="#0b63ce"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="168" cy="176" r="60" fill="#ffd400"/>
+  <path fill="url(#tube)" d="M270 512 C252 450 262 372 292 330 C306 386 352 424 512 418 L512 512 Z"/>
+  <path fill="#ffffff" d="M0 512 L0 404 C104 400 170 274 262 220 C336 176 424 192 452 262 C470 308 448 352 404 358 C366 363 342 334 350 304 C356 281 384 272 401 287 C392 254 352 240 318 258 C266 287 248 400 284 512 Z"/>
 </svg>

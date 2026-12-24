@@ -85,7 +85,7 @@ export const Pins = {
     if (!p.hasPin) {
       const pin = await UI.pinDialog({
         title: 'Choose your PIN',
-        message: `Pick a 4-digit PIN for ${who}. From now on it's needed to make or see ${who}'s picks before they close, so nobody can pick for you.`,
+        message: `Pick a 4-digit PIN for ${who}, so nobody else can pick for you. You type it once on each phone or computer; after that this device remembers you and won't ask again.`,
         confirm: true,
         check: async (a, b) => {
           if (!validPin(a)) return 'The PIN is 4 digits';
@@ -110,7 +110,7 @@ export const Pins = {
 
     const pin = await UI.pinDialog({
       title: `${who}'s PIN`,
-      message: 'Enter your 4-digit PIN. Forgot it? Ask the admin to reset it.',
+      message: 'Enter your 4-digit PIN. This device will remember you after this. Forgot it? Ask the admin to reset it.',
       check: async a => {
         if (!validPin(a)) return 'The PIN is 4 digits';
         try { await signInWithEmailAndPassword(auth, email, playerPassword(pid, a)); return null; }
