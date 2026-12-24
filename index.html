@@ -2,10 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Fantasy Surf League</title>
     <meta name="description" content="Fantasy Surf League — predict the WSL Championship Tour: season picks for the world titles plus fresh picks for every event." />
-    <meta name="theme-color" content="#1a8c82" />
+    <meta name="theme-color" content="#04213b" />
     <meta property="og:title" content="Fantasy Surf League" />
     <meta property="og:description" content="Final standings, the season race and every event's scores." />
     <link rel="manifest" href="manifest.webmanifest" />
@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Surf League" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
     <!-- Start the data requests right away, in parallel with the JS download.
@@ -45,8 +45,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Nunito:wght@400;600;700;800&display=swap" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Nunito:wght@400;600;700;800&display=swap" /></noscript>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&family=Barlow:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&family=Barlow:wght@400;500;600;700;800&display=swap" /></noscript>
     <!-- Fetch every module at once instead of discovering them one import at a time -->
     <link rel="modulepreload" href="js/app.js" />
     <link rel="modulepreload" href="js/data.js" />
@@ -66,8 +66,12 @@
     <!-- ===== TOP NAV ===== -->
     <header class="nav">
       <a href="#/" class="nav__brand">
-        <span class="nav__wave">🏄</span>
-        <span class="nav__title">Fantasy Surf League</span>
+        <svg class="nav__mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="6" fill="#0b63ce" />
+          <path d="M4 21c3.5 0 4.6-8.5 11-8.5 4.6 0 6.6 3.3 5.4 6-1 2.2-4.2 2.2-4.9.2-.5-1.4.6-2.6 2-2.3" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M4 25.5h24" stroke="#ffd400" stroke-width="2.6" stroke-linecap="round" />
+        </svg>
+        <span class="nav__title">Surf League</span>
       </a>
       <select id="seasonSelect" class="nav__season" aria-label="Season"><option>2027</option></select>
       <button class="nav__burger" id="navBurger" aria-label="Menu" aria-expanded="false" aria-controls="navLinks">

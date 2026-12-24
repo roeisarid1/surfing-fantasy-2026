@@ -247,6 +247,12 @@ function hallOfFame(data) {
     </div>`;
 }
 
+/** "90d 3h" with the units set small, for the dashboard band. */
+function heroDuration(ms) {
+  const unit = u => `<span class="hero-next__unit">${u}</span>`;
+  return UI.fmtDuration(ms).replace(/\s+/g, '').replace(/(\d+)([dhms])/g, (_, n, u) => `${n}${unit(u)}`);
+}
+
 function leaderRow(row) {
   return `
     <div class="dash-leader-row">
@@ -304,10 +310,21 @@ function viewDashboard() {
         <div class="empty-state__desc">${first ? `Scores appear after ${UI.esc(first.name)}${first.date ? ` (starts ${UI.fmtDate(first.date)})` : ''}.` : 'Scores appear once the first event is completed.'}</div>
       </div>`;
 
+    // The next picks deadline, as big as the title: what everyone comes here for.
+    const nextOpen = isPerEvent(data) && year === CURRENT_SEASON ? Picks.openEvents(events)[0] : null;
+    const nextClose = nextOpen && Picks.closesAt(nextOpen, events);
+    const hero = nextClose ? `
+        <div class="hero-next">
+          <span class="hero-next__label">Picks close for <strong>${nextOpen.type === 'season' ? 'the season' : UI.esc(shortEventName(nextOpen))}</strong> in</span>
+          <span class="hero-next__time">${heroDuration(nextClose - Date.now())}</span>
+        </div>` : '';
+
     setView(`
-      <div class="page-header">
-        <h1>Fantasy Surf League ${year}</h1>
-        <p>WSL Championship Tour · ${isPerEvent(data) ? 'Season picks + fresh picks for every event' : 'Season-long prediction league'}</p>
+      <div class="page-header${hero ? ' page-header--hero' : ''}">
+        <div>
+          <h1>Fantasy Surf League ${year}</h1>
+          <p>The WSL Championship Tour, called by friends. ${isPerEvent(data) ? 'Season picks for the world titles, plus fresh picks before every event.' : 'One set of picks for the whole season.'}</p>
+        </div>${hero}
       </div>
       ${installCard()}
       ${hallOfFame(data)}
